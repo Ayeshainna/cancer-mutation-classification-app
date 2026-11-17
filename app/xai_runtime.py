@@ -207,6 +207,117 @@ def generate_shap_explanation(
     }
 
 
+
+def generate_approximate_shap_explanation(
+    input_vector,
+    resources,
+    nsamples=1000,
+    random_state=42
+):
+    """
+    Generate a separate approximate SHAP explanation using SamplingExplainer.
+
+    This function does not replace or modify the original
+    PermutationExplainer-based SHAP methodology.
+    """
+    import shap
+
+    X = np.asarray(
+        input_vector,
+        dtype=np.float32
+    ).reshape(1, -1)
+
+    if X.shape[1] != EXPECTED_FEATURES:
+        raise ValueError("Input feature dimension mismatch.")
+
+    if nsamples < 1:
+        raise ValueError("nsamples must be positive.")
+
+    models = resources["models"]
+    feature_names = resources["feature_names"]
+    background = resources["shap_background"]
+
+    def prediction_function(data):
+        return ensemble_predict_proba(data, models)
+
+    explainer = shap.SamplingExplainer(
+        prediction_function,
+        background,
+        feature_names=feature_names
+    )
+
+    # Preserve the application's global NumPy random state.
+    previous_random_state = np.random.get_state()
+
+    try:
+        np.random.seed(random_state)
+
+        raw_values = explainer.shap_values(
+            X,
+            nsamples=nsamples
+        )
+
+    finally:
+        np.random.set_state(previous_random_state)
+
+    if isinstance(raw_values, list):
+        values = np.stack(
+            [np.asarray(item) for item in raw_values],
+            axis=-1
+        )
+    else:
+        values = np.asarray(raw_values)
+
+    if values.ndim != 3:
+        raise ValueError(
+            f"Unexpected approximate SHAP output shape: {values.shape}"
+        )
+
+    if values.shape[1] != EXPECTED_FEATURES:
+        raise ValueError(
+            "Approximate SHAP feature dimension mismatch."
+        )
+
+    probabilities = ensemble_predict_proba(X, models)
+    predicted_class = int(np.argmax(probabilities[0]))
+
+    if values.shape[2] != EXPECTED_CLASSES:
+        raise ValueError(
+            "Approximate SHAP class dimension mismatch."
+        )
+
+    class_values = values[0, :, predicted_class]
+
+    result = pd.DataFrame({
+        "gene_symbol": feature_names,
+        "shap_value": class_values,
+        "absolute_shap_value": np.abs(class_values)
+    })
+
+    result = result.sort_values(
+        "absolute_shap_value",
+        ascending=False
+    ).head(20).reset_index(drop=True)
+
+    base_values = np.asarray(explainer.expected_value).reshape(-1)
+
+    if len(base_values) != EXPECTED_CLASSES:
+        raise ValueError(
+            "Approximate SHAP expected-value dimension mismatch."
+        )
+
+    return {
+        "table": result,
+        "predicted_class_index": predicted_class,
+        "predicted_probability": float(
+            probabilities[0, predicted_class]
+        ),
+        "base_value": float(base_values[predicted_class]),
+        "nsamples": int(nsamples),
+        "method": "SamplingExplainer"
+    }
+
+
 def generate_lime_explanation(
     input_vector,
     resources,

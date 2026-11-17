@@ -883,6 +883,7 @@ from xai_runtime import (
     load_xai_base_resources,
     load_lime_training_background,
     generate_shap_explanation,
+    generate_approximate_shap_explanation,
     generate_lime_explanation
 )
 
@@ -914,6 +915,7 @@ if _current_result is not None:
         )
 
         st.session_state.pop("cell42_shap_result", None)
+        st.session_state.pop("cell42_approx_shap_result", None)
         st.session_state.pop("cell42_lime_result", None)
 
     st.success(
@@ -935,19 +937,59 @@ if _current_result is not None:
         "Run each explanation only when needed."
     )
 
-    _xai_col1, _xai_col2 = st.columns(2)
+    _xai_col1, _xai_col2, _xai_col3 = st.columns(3)
 
     with _xai_col1:
-        _run_shap = st.button(
-            "Generate SHAP Explanation",
-            key="cell42_run_shap"
+        _run_approx_shap = st.button(
+            "Generate Approximate SHAP",
+            key="cell42_run_approx_shap"
         )
 
     with _xai_col2:
+        _run_shap = st.button(
+            "Generate Full SHAP (slow)",
+            key="cell42_run_shap"
+        )
+
+    with _xai_col3:
         _run_lime = st.button(
             "Generate LIME Explanation",
             key="cell42_run_lime"
         )
+
+    if _run_approx_shap:
+        try:
+            with st.spinner(
+                "Generating approximate SHAP explanation "
+                "using 1,000 sampling evaluations..."
+            ):
+                if "cell42_xai_resources" not in st.session_state:
+                    st.session_state["cell42_xai_resources"] = (
+                        load_xai_base_resources()
+                    )
+
+                _approx_shap_output = (
+                    generate_approximate_shap_explanation(
+                        _xai_vector,
+                        st.session_state["cell42_xai_resources"],
+                        nsamples=1000,
+                        random_state=42
+                    )
+                )
+
+                st.session_state["cell42_approx_shap_result"] = (
+                    _approx_shap_output
+                )
+
+            st.success(
+                "Approximate SHAP explanation generated."
+            )
+
+        except Exception as _error:
+            st.error(
+                "Approximate SHAP generation failed: "
+                + str(_error)
+            )
 
     if _run_shap:
         try:
@@ -1265,6 +1307,66 @@ if _current_result is not None:
                 f"{method_name} dot plot could not be rendered: "
                 + str(plot_error)
             )
+
+    if "cell42_approx_shap_result" in st.session_state:
+        _approx_shap_output = st.session_state[
+            "cell42_approx_shap_result"
+        ]
+
+        st.markdown(
+            "### Approximate SHAP — Top 20 gene contributions"
+        )
+        st.warning(
+            "Approximate explanation using SamplingExplainer "
+            "with 1,000 samples. This is a separate exploratory "
+            "approximation and is not the original full-feature "
+            "PermutationExplainer result. Feature independence "
+            "is assumed; contributions may vary due to sampling."
+        )
+        st.caption(
+            "Positive values support the predicted class; "
+            "negative values oppose it."
+        )
+
+        st.write(
+            "Predicted class:",
+            st.session_state["cell42_xai_resources"]["class_names"][
+                _approx_shap_output["predicted_class_index"]
+            ]
+        )
+        st.write(
+            "Predicted probability:",
+            round(_approx_shap_output["predicted_probability"], 6)
+        )
+        st.write(
+            "Approximate SHAP base value:",
+            round(_approx_shap_output["base_value"], 6)
+        )
+        st.write(
+            "Sampling evaluations:",
+            _approx_shap_output["nsamples"]
+        )
+
+        st.markdown("#### Approximate SHAP Horizontal Dot Plot")
+        _render_xai_dot_plot(
+            _approx_shap_output["table"],
+            "Approximate SHAP"
+        )
+
+        _approx_shap_display_table = _enrich_xai_table(
+            _approx_shap_output["table"]
+        )
+        st.dataframe(
+            _approx_shap_display_table,
+            use_container_width=True
+        )
+        st.download_button(
+            "Download Approximate SHAP results",
+            data=_approx_shap_display_table.to_csv(index=False),
+            file_name="new_input_approximate_shap_explanation.csv",
+            mime="text/csv",
+            key="cell42_download_approx_shap"
+        )
 
     if "cell42_shap_result" in st.session_state:
         _shap_output = st.session_state["cell42_shap_result"]
