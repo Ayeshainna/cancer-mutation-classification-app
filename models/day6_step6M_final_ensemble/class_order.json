@@ -1,0 +1,12 @@
+{
+    "0": "TCGA-BRCA",
+    "1": "TCGA-HNSC",
+    "2": "TCGA-LGG",
+    "3": "TCGA-LUAD",
+    "4": "TCGA-LUSC",
+    "5": "TCGA-PRAD",
+    "6": "TCGA-SKCM",
+    "7": "TCGA-STAD",
+    "8": "TCGA-THCA",
+    "9": "TCGA-UCEC"
+}
