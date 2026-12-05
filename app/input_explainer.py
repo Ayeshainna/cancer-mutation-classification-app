@@ -291,7 +291,10 @@ def _mc_shapley(ens: CanonicalEnsemble, genes: np.ndarray, seed: int) -> dict:
                 split_half=(stack[:half].mean(0), stack[half:].mean(0)))
 
 
-def explain_shap(ens: CanonicalEnsemble, gene_indices, predicted_index: int) -> dict:
+def explain_shap(ens: CanonicalEnsemble, gene_indices, predicted_index: int,
+                 seed: int | None = None) -> dict:
+    """seed: Monte Carlo seed override (tests). Default: derived from the input
+    fingerprint, so a repeated input gives identical values."""
     genes = np.asarray(sorted(int(g) for g in gene_indices), dtype=np.int64)
     m = len(genes)
     if m == 0:
@@ -304,7 +307,9 @@ def explain_shap(ens: CanonicalEnsemble, gene_indices, predicted_index: int) -> 
     if m <= EXACT_MAX_M:
         res = _exact_shapley(ens, genes)
     else:
-        res = _mc_shapley(ens, genes, SEED_BASE_SHAP + int(fp[:12], 16) % 1_000_000)
+        if seed is None:
+            seed = SEED_BASE_SHAP + int(fp[:12], 16) % 1_000_000
+        res = _mc_shapley(ens, genes, seed)
     c = int(predicted_index)
     additivity = float(np.max(np.abs(res["phi"].sum(0) - (res["f_full"] - res["f_empty"]))))
     if additivity > 1e-9:
@@ -315,7 +320,7 @@ def explain_shap(ens: CanonicalEnsemble, gene_indices, predicted_index: int) -> 
         phi=res["phi"], se=res["se"], phi_c=res["phi"][:, c], se_c=res["se"][:, c],
         f_empty=res["f_empty"], f_full=res["f_full"], baseline_c=float(res["f_empty"][c]),
         fx_c=float(res["f_full"][c]), additivity_max_abs=additivity,
-        n_permutations=res["n_permutations"], n_evaluations=res["n_evaluations"],
+        n_permutations=res["n_permutations"], n_evaluations=res["n_evaluations"], seed=seed,
         seconds=time.monotonic() - t0,
     )
     if res["method"] == "monte_carlo":

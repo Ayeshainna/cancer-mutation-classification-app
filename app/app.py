@@ -1336,7 +1336,7 @@ st.success(
     - Feature vector preview and download: Available
     - Frozen ensemble prediction (HYBRID-1): Available
     - Ten-class probability display and download: Available
-    - SHAP for your input: baseline Shapley values (exact up to 14 genes, Monte Carlo with standard errors above)
+    - SHAP for your input: Shapley values over the input's mutated genes vs. no mutations (exact up to 14 genes, Monte Carlo above)
     - LIME for your input: research protocol LIME-S2-PILOT-v6 (removal-only), up to 1,000 mutated genes
     - Research global SHAP importance (run p4fb_20261120T195743Z, training samples): Pre-computed
     - Research LIME class summaries (run lime216B_20261121T192523Z, training samples): Pre-computed

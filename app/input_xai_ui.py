@@ -33,18 +33,6 @@ def _estimate_text(m: int) -> str:
     return "up to about 2 minutes"
 
 
-def _gene_table(genes, names, values, se, value_label, show_se):
-    table = pd.DataFrame({
-        "Gene": [names[g] for g in genes],
-        value_label: values,
-    })
-    if show_se:
-        table["Std. error"] = se
-        table["95% CI low"] = values - 1.96 * se
-        table["95% CI high"] = values + 1.96 * se
-    return table
-
-
 def _top_n_control(m, key):
     """Slider only when there is a choice to make (Streamlit needs min < max)."""
     if m <= 5:
@@ -77,11 +65,15 @@ def run_explanations(models, feature_names, genes, predicted_index, probabilitie
         record["shap"] = ix.explain_shap(ens, genes, predicted_index)
     except (ix.ExplanationUnavailable, ix.ExplanationIntegrityError) as error:
         record["shap_error"] = str(error)
+    except Exception as error:  # never let an explanation failure break the page
+        record["shap_error"] = f"Unexpected error ({type(error).__name__}): {error}"
     try:
         params = ix.lime_params(ix.load_lime_config())
         record["lime"] = ix.explain_lime(ens, genes, predicted_index, params, fx_vector=fx)
     except (ix.ExplanationUnavailable, ix.ExplanationIntegrityError) as error:
         record["lime_error"] = str(error)
+    except Exception as error:
+        record["lime_error"] = f"Unexpected error ({type(error).__name__}): {error}"
     return record
 
 
@@ -138,9 +130,14 @@ def render(*, models_getter, prediction_result, predicted_genes, current_genes,
     if stored is None:
         if st.button("Explain this prediction (SHAP and LIME)", type="primary", key="explain_input"):
             with st.spinner(f"Computing SHAP and LIME for this input ({_estimate_text(m)})..."):
-                models, _ = models_getter()
-                stored = run_explanations(models, feature_names, genes, c,
-                                          prediction_result["probabilities"])
+                try:
+                    models, _ = models_getter()
+                    stored = run_explanations(models, feature_names, genes, c,
+                                              prediction_result["probabilities"])
+                except Exception as error:  # the prediction above stays available
+                    message = f"Explanation failed ({type(error).__name__}): {error}"
+                    stored = dict(fingerprint=fp, predicted_index=c, shap=None, lime=None,
+                                  shap_error=message, lime_error=message, consistency=float("nan"))
             st.session_state[STATE_KEY] = stored
         else:
             st.caption(f"Expected time for {m} genes: {_estimate_text(m)}.")
@@ -164,27 +161,43 @@ def _render_shap(stored, names, class_names, predicted_class, probability, dot_p
     s = stored["shap"]
     exact = s["method"] == "exact"
     st.markdown(f"**Explained class: {predicted_class}** (probability {probability * 100:.2f}%)")
+    st.caption(
+        f"Shapley values of a {s['m']}-player game whose players are the genes mutated in this input. "
+        "Reference: the same input with none of these genes mutated (the all-zero profile). "
+        "This is not conventional SHAP over all 18,506 features with a training-data background: "
+        "genes that are not mutated here are not players and receive no value.")
     cols = st.columns(4)
-    cols[0].metric("Baseline: no mutations", f"{s['baseline_c'] * 100:.2f}%")
+    cols[0].metric("Reference: no mutated genes", f"{s['baseline_c'] * 100:.2f}%")
     cols[1].metric("This input", f"{s['fx_c'] * 100:.2f}%")
-    cols[2].metric("Sum of contributions", f"{(s['fx_c'] - s['baseline_c']) * 100:+.2f} pts")
-    cols[3].metric("Method", "Exact" if exact else "Monte Carlo")
+    cols[2].metric("Sum of contributions", f"{(s['phi_c'].sum()) * 100:+.2f} pts")
+    cols[3].metric("Method", "Exact" if exact else "Monte Carlo estimate")
+    total = s["baseline_c"] + s["phi_c"].sum()
+    st.caption(
+        f"Check: reference {s['baseline_c'] * 100:.4f}% + contributions {s['phi_c'].sum() * 100:+.4f} pts "
+        f"= {total * 100:.4f}%; model output {s['fx_c'] * 100:.4f}% "
+        f"(difference {abs(total - s['fx_c']):.1e}). Rounded values may not add up exactly.")
     if exact:
         st.success(f"Exact Shapley values: all 2^{s['m']} = {s['n_evaluations']:,} gene subsets were evaluated.")
     else:
         st.info(
             f"Monte Carlo estimate from {s['n_permutations']} gene orderings "
-            f"({s['n_evaluations']:,} model evaluations). Each value has a standard error; "
-            f"genes whose 95% interval crosses zero have an uncertain sign. "
-            f"Top-10 agreement between the two halves of the orderings (Jaccard): "
+            f"({s['n_evaluations']:,} model evaluations). The standard error measures how precisely "
+            "the explanation was estimated from a finite number of orderings. It is **not** "
+            "uncertainty in the model's prediction. Genes whose 95% interval crosses zero have an "
+            f"uncertain sign. Top-10 agreement between the two halves of the orderings (Jaccard): "
             f"{s['split_half_topk_jaccard']:.2f}.")
-    table = _gene_table(s["genes"], names, s["phi_c"], s["se_c"], "SHAP contribution", not exact)
+    table = pd.DataFrame({
+        "Gene": [names[g] for g in s["genes"]],
+        "Contribution (pts)": s["phi_c"] * 100,
+    })
     if not exact:
+        table["Estimation SE (pts)"] = s["se_c"] * 100
         table["Sign uncertain"] = s["sign_uncertain"]
     top_n = _top_n_control(s["m"], "input_shap_top_n")
-    support, oppose = _support_oppose(table, "SHAP contribution", top_n)
-    view = table.reindex(table["SHAP contribution"].abs().sort_values(ascending=False).index).head(top_n)
-    dot_plot(view, "Gene", "SHAP contribution", f"SHAP contribution to P({predicted_class})", signed=True)
+    support, oppose = _support_oppose(table, "Contribution (pts)", top_n)
+    view = table.reindex(table["Contribution (pts)"].abs().sort_values(ascending=False).index).head(top_n)
+    dot_plot(view, "Gene", "Contribution (pts)",
+             f"Contribution to P({predicted_class}), percentage points", signed=True)
     left, right = st.columns(2)
     with left:
         st.markdown("**Top supporting genes** (raise the probability)")
@@ -192,15 +205,15 @@ def _render_shap(stored, names, class_names, predicted_class, probability, dot_p
     with right:
         st.markdown("**Top opposing genes** (lower the probability)")
         st.dataframe(add_gene_names(oppose, "Gene"), width="stretch", hide_index=True) if len(oppose) else st.caption("None.")
-    st.caption(
-        "Baseline = the ensemble's probability for this class when no gene is mutated. Contributions add up "
-        "exactly to (this input − baseline). Values are in probability units (0.10 = 10 percentage points).")
     full = pd.DataFrame(s["phi"], columns=[f"phi_{k}" for k in class_names])
     full.insert(0, "gene", [names[g] for g in s["genes"]])
     if not exact:
-        full.insert(1, f"se_{predicted_class}", s["se_c"])
-    st.download_button("Download SHAP values for this input (all 10 classes)",
-                       full.to_csv(index=False), file_name=f"input_shap_{stored['fingerprint'][:12]}.csv",
+        full.insert(1, f"mc_se_{predicted_class}", s["se_c"])
+    full.loc[len(full)] = ["REFERENCE f(no mutated genes)"] + ([np.nan] if not exact else []) + list(s["f_empty"])
+    full.loc[len(full)] = ["MODEL OUTPUT f(input)"] + ([np.nan] if not exact else []) + list(s["f_full"])
+    st.download_button("Download SHAP values for this input (all 10 classes, unrounded)",
+                       full.to_csv(index=False, float_format="%.17g"),
+                       file_name=f"input_shap_{stored['fingerprint'][:12]}.csv",
                        mime="text/csv", key="download_input_shap")
 
 
@@ -270,9 +283,11 @@ derived from the input fingerprint.
 **Model function.** The frozen HYBRID-1 ensemble, (LR + ET + XGBoost) / 3, through the research
 canonical adapter (SHA-256 pinned), the same function used by the LIME research run.
 
-**SHAP: baseline Shapley values.** The players are the input's mutated genes; the reference is the
-same input with none of them mutated. Up to {ix.EXACT_MAX_M} genes the values are exact. Above that
-they are Monte Carlo estimates from antithetic permutation sampling, shown with standard errors.
+**SHAP: baseline Shapley values over the input's mutated genes.** The players are only the genes
+mutated in this input; the reference is the same input with none of them mutated (all-zero profile).
+It is not conventional SHAP over all 18,506 features with a training-data background. Up to {ix.EXACT_MAX_M} genes the values are exact. Above that
+they are Monte Carlo estimates from antithetic permutation sampling, shown with Monte Carlo
+standard errors (precision of the estimate, not uncertainty of the prediction).
 Contributions always add up exactly to f(input) − f(no mutations). This is **not** the estimator used
 for the research SHAP results (Monte Carlo cpe2 and TreeExplainer against 20 training-sample
 backgrounds), so the values are not numerically comparable with the global research table.

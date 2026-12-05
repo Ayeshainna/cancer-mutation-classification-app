@@ -301,3 +301,180 @@ def test_app_input_edited_after_prediction_blocks_explanation():
     at.text_area[0].input("SPOP").run()
     [b for b in at.button if b.label.startswith("Validate")][0].click().run()
     assert not any(b.label.startswith("Explain this prediction") for b in at.button)
+
+
+# ================================================================ audit additions
+
+def test_shap_additivity_raw_idh1_tp53_atrx(models, ens):
+    """reference + sum(contributions) == model output, unrounded; values from subsets by hand."""
+    vec, out = predict(models, ["IDH1", "TP53", "ATRX"])
+    c = out["predicted_class_index"]
+    s = ix.explain_shap(ens, vec, c)
+    fx_app = float(out["probabilities"][c])
+    assert abs(s["baseline_c"] + s["phi_c"].sum() - fx_app) < 1e-12
+    assert np.max(np.abs(s["f_empty"] + s["phi"].sum(0) - out["probabilities"])) < 1e-12  # all 10 classes
+    # Hand formula for a 3-player game, from the 8 subset values.
+    genes = s["genes"]
+    masks = ((np.arange(8)[:, None] >> np.arange(3)) & 1).astype(bool)
+    v = ens.predict(ix.rows_from_masks(masks, genes))[:, c]
+    val = {tuple(np.flatnonzero(mk)): v[i] for i, mk in enumerate(masks)}
+    for i in range(3):
+        j, k = [x for x in range(3) if x != i]
+        hand = (val[(i,)] - val[()]) / 3 \
+            + (val[tuple(sorted((i, j)))] - val[(j,)]) / 6 \
+            + (val[tuple(sorted((i, k)))] - val[(k,)]) / 6 \
+            + (val[(0, 1, 2)] - val[tuple(sorted((j, k)))]) / 3
+        assert abs(hand - s["phi_c"][i]) < 1e-15
+    # The raw values reported in the audit (rounded to 1e-12).
+    raw = dict(zip([preprocessing.FEATURE_NAMES[g] for g in genes], s["phi_c"]))
+    assert round(s["baseline_c"], 12) == round(0.0677140596717018, 12)
+    assert round(raw["IDH1"], 12) == round(0.614857057332669, 12)
+    assert round(raw["ATRX"], 12) == round(0.19269256962019954, 12)
+    assert round(raw["TP53"], 12) == round(0.03642062700068199, 12)
+
+
+@pytest.mark.parametrize("m", [1, 3, 10, 14, 15, 50])
+def test_additivity_and_method_by_size(ens, m):
+    coef = pd.read_csv(LIME_DIR / "lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv")
+    pool = sorted(coef[coef.sample_id == "TCGA-17-Z028-01A"].gene_index)   # 361 genes
+    s = ix.explain_shap(ens, pool[:m], 3)
+    assert s["method"] == ("exact" if m <= 14 else "monte_carlo")
+    assert s["n_evaluations"] == (2 ** m if m <= 14 else 2 + s["n_permutations"] * (m - 1))
+    assert abs(s["baseline_c"] + s["phi_c"].sum() - s["fx_c"]) < 1e-12
+    assert s["additivity_max_abs"] < 1e-12
+
+
+def test_exact_14_matches_monte_carlo(ens, monkeypatch):
+    coef = pd.read_csv(LIME_DIR / "lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv")
+    genes = sorted(coef[coef.sample_id == "TCGA-17-Z005-01A"].gene_index)[:14]
+    exact = ix.explain_shap(ens, genes, 3)
+    assert exact["method"] == "exact" and exact["n_evaluations"] == 2 ** 14
+    monkeypatch.setattr(ix, "EXACT_MAX_M", 13)
+    mc = ix.explain_shap(ens, genes, 3)
+    z = (mc["phi_c"] - exact["phi_c"]) / np.maximum(mc["se_c"], 1e-12)
+    assert np.all(np.abs(z) < 5)
+
+
+def test_monte_carlo_standard_error_calibrated_across_seeds(ens, monkeypatch):
+    """Across independent seeds, the spread of estimates matches the reported SE,
+    estimates centre on the exact values, and error shrinks with more orderings."""
+    coef = pd.read_csv(LIME_DIR / "lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv")
+    genes = sorted(coef[coef.sample_id == "TCGA-17-Z005-01A"].gene_index)[:12]
+    exact = ix.explain_shap(ens, genes, 3)["phi_c"]
+    monkeypatch.setattr(ix, "EXACT_MAX_M", 5)
+    monkeypatch.setattr(ix, "SHAP_MAX_PAIRS", 20)
+    runs = [ix.explain_shap(ens, genes, 3, seed=1000 + r) for r in range(30)]
+    est = np.stack([r["phi_c"] for r in runs])
+    se = np.stack([r["se_c"] for r in runs]).mean(0)
+    empirical = est.std(0, ddof=1)
+    big = se > 0
+    ratio = empirical[big] / se[big]
+    assert 0.6 < np.median(ratio) < 1.6
+    # unbiased: seed-average within 4 standard errors of the mean of the exact value
+    assert np.all(np.abs(est.mean(0) - exact)[big] < 4 * empirical[big] / np.sqrt(30) + 1e-9)
+    # coverage of the 95% interval across seeds (gene x seed), loosely
+    inside = np.abs(est - exact) <= 1.96 * np.stack([r["se_c"] for r in runs])
+    assert inside[:, big].mean() > 0.85
+    # convergence: 10x more pairs -> about sqrt(10) smaller error
+    monkeypatch.setattr(ix, "SHAP_MAX_PAIRS", 200)
+    fine = [ix.explain_shap(ens, genes, 3, seed=5000 + r)["phi_c"] for r in range(5)]
+    rmse_coarse = np.sqrt(np.mean((est[:5] - exact) ** 2))
+    rmse_fine = np.sqrt(np.mean((np.stack(fine) - exact) ** 2))
+    assert rmse_fine < rmse_coarse / 1.8
+
+
+def test_lime_targets_current_input_and_class(models, ens, params):
+    coef = pd.read_csv(LIME_DIR / "lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv")
+    genes = sorted(coef[coef.sample_id == "TCGA-17-Z005-01A"].gene_index)
+    r = preprocessing.preprocess_manual_gene_input([preprocessing.FEATURE_NAMES[g] for g in genes])
+    out = model_runtime.predict_frozen_ensemble(r, models)
+    c = out["predicted_class_index"]
+    L = ix.explain_lime(ens, genes, c, params, fx_vector=out["probabilities"])
+    assert L["mode"] == "standard" and L["predicted_index"] == c
+    assert abs(L["fx_c"] - out["probabilities"][c]) < 1e-12           # row 0 = this input
+    assert L["N"] == 2000 and L["n_heldout"] == 1000 and L["k"] == 10
+    assert L["D2_ok"] and L["row0_max_abs_diff"] < 1e-12
+    assert 0 <= L["D6_mean_jaccard"] <= 1 and L["heldout_R2"] > 0.3 and L["local_agreement"] <= 0.05
+    # Explaining a different class gives a different explanation (no reuse).
+    L2 = ix.explain_lime(ens, genes, (c + 1) % 10, params)
+    assert not np.allclose(L["beta"], L2["beta"])
+
+
+def test_lime_flags_low_information_and_failed_checks(ens, params, monkeypatch):
+    L = ix.explain_lime(ens, idx("BRAF"), 8, params)
+    assert L["mode"] == "exhaustive" and not L["eligible"] and "low information" in L["flags"][0]
+    tight = dict(params, local_agreement_max=0.0)       # force a failed check
+    coef = pd.read_csv(LIME_DIR / "lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv")
+    genes = sorted(coef[coef.sample_id == "TCGA-WY-A85A-01A"].gene_index)
+    L = ix.explain_lime(ens, genes, 2, tight)
+    assert not L["eligible"] and any("local prediction" in f for f in L["flags"])
+
+
+def test_ensemble_wraps_cached_models_without_copies(models, ens):
+    g = ens._predict.__globals__
+    assert g["lr"] is models["logistic_regression"]
+    assert g["et"] is models["extra_trees"] and g["xgb"] is models["xgboost"]
+
+
+# ---------------------------------------------------------------- app audit
+
+def _upload(at, name, content, mime):
+    at.radio[0].set_value("Upload Mutation File").run()
+    at.file_uploader[0].set_value((name, content, mime)).run()
+    [b for b in at.button if b.label.startswith("Validate")][0].click().run()
+    [b for b in at.button if b.label == "Run Frozen Ensemble Prediction"][0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    return at
+
+
+@pytest.mark.parametrize("name,mime,sep,gz", [
+    ("sample.csv", "text/csv", ",", False),
+    ("sample.tsv", "text/tab-separated-values", "\t", False),
+    ("sample.maf.gz", "application/gzip", "\t", True),
+])
+def test_app_uploaded_file_is_explained(name, mime, sep, gz):
+    import gzip
+    rows = [("Hugo_Symbol", "Variant_Classification"), ("IDH1", "Missense_Mutation"),
+            ("TP53", "Nonsense_Mutation"), ("ATRX", "Frame_Shift_Del"), ("TTN", "Silent")]
+    content = "\n".join(sep.join(r) for r in rows).encode()
+    if gz:
+        content = gzip.compress(content)
+    at = _explain(_upload(_app(), name, content, mime))
+    header = _explained_header(at)[0]
+    assert "TCGA-LGG" in header and "3 mutated genes" in header
+    assert set(at.tabs[0].dataframe[0].value["Gene"]) <= {"IDH1", "TP53", "ATRX"}
+
+
+def test_app_prediction_survives_explanation_failure(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("simulated failure")
+    monkeypatch.setattr(ix, "explain_shap", boom)
+    monkeypatch.setattr(ix, "LIME_TIME_LIMIT_S", -1.0)      # LIME times out immediately
+    at = _explain(_predict(_app(), "IDH1, TP53, ATRX"))
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Predicted Cancer Class"] == "TCGA-LGG" and metrics["Model Probability"] == "91.17%"
+    warnings = " ".join(w.value for w in at.warning)
+    assert "SHAP explanation unavailable" in warnings and "simulated failure" in warnings
+    assert "LIME explanation unavailable" in warnings
+    assert not [d for d in at.tabs[0].dataframe]                  # nothing substituted
+
+
+def test_app_loads_models_once(monkeypatch):
+    """Three joblib loads (LR, ET, XGB) in total across two predictions and two
+    explanations: the models are cached once and never copied."""
+    import joblib
+    import streamlit as st
+    st.cache_resource.clear()
+    calls = []
+    real = joblib.load
+    monkeypatch.setattr(joblib, "load", lambda *a, **k: calls.append(a[0]) or real(*a, **k))
+    at = _explain(_predict(_app(), "IDH1, TP53, ATRX"))
+    at = _explain(_predict(at, "BRAF"))
+    assert len(calls) == 3, calls
+
+
+def test_app_mode_change_clears_explanation():
+    at = _explain(_predict(_app(), "IDH1, TP53, ATRX"))
+    at.radio[0].set_value("Upload Mutation File").run()
+    assert not _explained_header(at)
+    assert "This input" not in {m.label for m in at.metric}
