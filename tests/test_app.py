@@ -286,6 +286,7 @@ def test_app_end_to_end_prediction_and_xai():
     at = _manual(_app(), "TP53, IDH1, ATRX")
     labels = [b.label for b in at.button]
     assert "Run Frozen Ensemble Prediction" in labels
+    # No explanation can be requested before a prediction exists.
     assert not any("SHAP" in l or "LIME" in l for l in labels)
     [b for b in at.button if b.label == "Run Frozen Ensemble Prediction"][0].click().run()
     assert not at.exception, [e.value for e in at.exception]
@@ -293,7 +294,10 @@ def test_app_end_to_end_prediction_and_xai():
     assert metrics["Predicted Cancer Class"] == "TCGA-LGG"
     assert not [e.value for e in at.error]
     tabs = [t.label for t in at.tabs]
-    assert tabs == ["Global SHAP importance", "Local SHAP", "Research LIME: training samples (not your input)"]
+    assert tabs == ["Research: global SHAP importance", "Research: LIME class summaries (training samples, not your input)"]
+    # The research per-sample LIME viewer is gone, so a training sample can
+    # never be shown next to the user's prediction.
+    assert not [s for s in at.selectbox if "Training sample" in str(s.label)]
     text = " ".join(str(m.value) for m in at.markdown)
     assert "p4fb_20261120T195743Z" in text and "lime216B_20261121T192523Z" in text
 

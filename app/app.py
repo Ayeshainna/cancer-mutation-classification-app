@@ -167,6 +167,7 @@ SESSION_DEFAULTS = {
     "input_source": None,
     "prediction_result": None,
     "prediction_error": None,
+    "prediction_input_genes": None,
     "last_input_mode": input_mode
 }
 
@@ -188,6 +189,8 @@ def reset_previous_result():
     st.session_state.input_source = None
     st.session_state.prediction_result = None
     st.session_state.prediction_error = None
+    st.session_state.prediction_input_genes = None
+    st.session_state.pop("input_explanation", None)
 
 
 # ============================================================
@@ -640,6 +643,8 @@ if result is not None:
 
             st.session_state.prediction_result = None
             st.session_state.prediction_error = None
+            st.session_state.prediction_input_genes = None
+            st.session_state.pop("input_explanation", None)
 
             try:
 
@@ -667,6 +672,14 @@ if result is not None:
 
                     st.session_state.prediction_result = (
                         prediction
+                    )
+
+                    # Record exactly which processed input was predicted,
+                    # so an explanation can be tied to it.
+                    st.session_state.prediction_input_genes = (
+                        np.flatnonzero(
+                            result["feature_vector"]
+                        ).tolist()
                     )
 
             except Exception as error:
@@ -971,23 +984,49 @@ def _dot_plot(table, gene_column, value_column, axis_title, signed):
     st.altair_chart(chart, width="stretch")
 
 
+# ============================================================
+# 5. EXPLANATION OF THIS PREDICTION (input-specific SHAP and LIME)
+# ============================================================
+
+import input_xai_ui
+
 st.divider()
 
-st.header("5. Explainable AI: Final Research Results")
+_current_result = st.session_state.preprocessing_result
+input_xai_ui.render(
+    models_getter=get_frozen_models,
+    prediction_result=st.session_state.prediction_result,
+    predicted_genes=st.session_state.prediction_input_genes,
+    current_genes=(
+        np.flatnonzero(_current_result["feature_vector"]).tolist()
+        if _current_result is not None and "feature_vector" in _current_result
+        else None
+    ),
+    feature_names=preprocessing.FEATURE_NAMES,
+    class_names=model_runtime.EXPECTED_CLASSES,
+    dot_plot=_dot_plot,
+    add_gene_names=_add_gene_names,
+)
+
+
+# ============================================================
+# 6. RESEARCH RESULTS: PRE-COMPUTED, TRAINING SAMPLES ONLY
+# ============================================================
+
+st.divider()
+
+st.header("6. Research Results (Training Samples, Not Your Input)")
 
 st.info(
     """
-    **What this section shows.** Pre-computed explanations from the final
-    research analysis of the frozen HYBRID-1 ensemble. They describe how the
-    model behaved on **training samples** from the study.
+    **These are not explanations of your input.** This section shows
+    pre-computed results from the final research analysis. They describe how
+    the frozen ensemble behaved on **training samples** from the study. Your own
+    prediction is explained in Section 5.
 
-    **What it does not show.** It does not explain the prediction for the genes
-    you entered above. The application does not compute SHAP or LIME for new
-    input, because no validated explanation exists for arbitrary inputs.
-
-    **SHAP and LIME used different samples.** SHAP explained 100 training
-    samples; LIME explained 216 other training samples (sample overlap: 0).
-    They are not paired explanations of the same samples.
+    **SHAP and LIME used different samples.** Research SHAP explained 100
+    training samples; research LIME explained 216 other training samples
+    (sample overlap: 0).
 
     **Model behaviour, not biology.** A high SHAP or LIME value shows that the
     model relied on a gene. It does not prove that the gene is a cancer driver
@@ -1015,10 +1054,9 @@ if _xai_ready:
         f"{final_xai.LIME_RUN_ID} | manifest SHA-256 {_manifest_sha[:12]}…"
     )
 
-    _tab_global, _tab_local_shap, _tab_lime = st.tabs([
-        "Global SHAP importance",
-        "Local SHAP",
-        "Research LIME: training samples (not your input)",
+    _tab_global, _tab_lime = st.tabs([
+        "Research: global SHAP importance",
+        "Research: LIME class summaries (training samples, not your input)",
     ])
 
     # --------------------------------------------------------
@@ -1190,27 +1228,6 @@ if _xai_ready:
             )
 
     # --------------------------------------------------------
-    # Local SHAP: not available
-    # --------------------------------------------------------
-
-    with _tab_local_shap:
-
-        st.warning(
-            """
-            **Local (per-sample) SHAP explanations are not shown.**
-
-            The approved per-sample SHAP values for the 100 explained training
-            samples are stored in files of 41 MB to 192 MB that could not be
-            transferred and verified for this version of the application.
-            They have not been regenerated, and no substitute is shown.
-
-            The earlier "Full SHAP" and "Approximate SHAP" buttons computed new,
-            unvalidated explanations for arbitrary input with a different method
-            and background than the research. They have been removed.
-            """
-        )
-
-    # --------------------------------------------------------
     # LIME
     # --------------------------------------------------------
 
@@ -1245,7 +1262,7 @@ if _xai_ready:
                 - Sample accounting: **{final_xai.LIME_EXPLAINED}** explained,
                   **{final_xai.LIME_ELIGIBLE}** eligible after quality checks,
                   **{final_xai.LIME_USED}** eligible and correctly classified.
-                  Only these {final_xai.LIME_USED} are available below.
+                  The class summaries below use these {final_xai.LIME_USED} samples.
                 """
             )
 
@@ -1295,83 +1312,15 @@ if _xai_ready:
                 "classifier reliance, not mutation function or driver status."
             )
 
-            st.subheader("Research training sample (not your input)")
-            st.warning(
-                "The sample below is a training sample from the research run. "
-                "Its class, probability and genes belong to that sample, not "
-                "to the prediction you received above."
-            )
-            _class_samples = _metrics[
-                _metrics["used_in_final_analysis"]
-                & (_metrics["true_class"] == _lime_class)
-            ].sort_values("sample_id")
-            _sample_id = st.selectbox(
-                f"Training sample ({len(_class_samples)} in {_lime_class})",
-                _class_samples["sample_id"].tolist(),
-                key="final_lime_sample",
-            )
-
-            _sample_meta, _sample_rows = final_xai.lime_sample_explanation(
-                _lime, _sample_id
-            )
-
-            _meta_cols = st.columns(4)
-            _meta_cols[0].metric("Training sample class", _sample_meta["true_class"])
-            _meta_cols[1].metric(
-                "Training sample probability",
-                f"{float(_sample_meta['f_x']) * 100:.2f}%",
-            )
-            _meta_cols[2].metric("Mutated genes (m)", int(_sample_meta["m"]))
-            _meta_cols[3].metric(
-                "Surrogate held-out R²", f"{float(_sample_meta['D7_heldout_R2']):.3f}"
-            )
             st.caption(
-                f"Top-k for this sample: k = {int(_sample_meta['k'])}. "
-                f"Mean top-k Jaccard across three seeds: "
-                f"{float(_sample_meta['D6_mean_jaccard']):.3f}."
-            )
-
-            _lime_top_n = st.slider(
-                "Genes to show", 5, max(5, min(30, len(_sample_rows))),
-                min(15, max(5, len(_sample_rows))), key="final_lime_top_n",
-            ) if len(_sample_rows) > 5 else len(_sample_rows)
-
-            _lime_view = _sample_rows.head(_lime_top_n)[[
-                "rank_abs", "gene", "coef_primary", "in_topk",
-            ]].rename(columns={
-                "rank_abs": "Rank by |coefficient|",
-                "gene": "Gene",
-                "coef_primary": "LIME coefficient",
-                "in_topk": "In top-k",
-            })
-
-            _dot_plot(_lime_view, "Gene", "LIME coefficient",
-                      "LIME coefficient (local)", signed=True)
-            st.dataframe(
-                _add_gene_names(_lime_view, "Gene"),
-                width="stretch",
-                hide_index=True,
-            )
-            st.caption(
-                "Green: keeping the mutation raises the predicted-class "
-                "probability in the local surrogate. Red: it lowers it. Only "
-                "the sample's own mutated genes have coefficients; genes that are "
-                "not mutated in this sample were not perturbed."
-            )
-            st.download_button(
-                "Download this sample's LIME coefficients",
-                data=_sample_rows[[
-                    "sample_id", "gene", "gene_index", "coef_primary",
-                    "rank_abs", "in_topk",
-                ]].to_csv(index=False),
-                file_name=f"lime_{final_xai.LIME_RUN_ID}_{_sample_id}.csv",
-                mime="text/csv",
-                key="download_final_lime_sample",
+                "Per-sample research LIME explanations of individual training "
+                "samples are not displayed, so they cannot be mistaken for an "
+                "explanation of your input. They remain in the verified artifact files."
             )
 
 
 # ============================================================
-# 6. CURRENT APPLICATION STATUS
+# 7. CURRENT APPLICATION STATUS
 # ============================================================
 
 st.divider()
@@ -1387,10 +1336,10 @@ st.success(
     - Feature vector preview and download: Available
     - Frozen ensemble prediction (HYBRID-1): Available
     - Ten-class probability display and download: Available
-    - Global SHAP importance (final run p4fb_20261120T195743Z): Pre-computed research output
-    - LIME local explanations (final run lime216B_20261121T192523Z, 195 samples): Pre-computed research output
-    - Local SHAP: Not available in this version
-    - SHAP/LIME for user input: Not provided (no validated explanation exists)
+    - SHAP for your input: baseline Shapley values (exact up to 14 genes, Monte Carlo with standard errors above)
+    - LIME for your input: research protocol LIME-S2-PILOT-v6 (removal-only), up to 1,000 mutated genes
+    - Research global SHAP importance (run p4fb_20261120T195743Z, training samples): Pre-computed
+    - Research LIME class summaries (run lime216B_20261121T192523Z, training samples): Pre-computed
     """
 )
 

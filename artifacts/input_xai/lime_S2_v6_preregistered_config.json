@@ -1,0 +1,765 @@
+{
+ "protocol_id": "LIME-S2-PILOT-v6",
+ "created_utc": "2026-11-19T06:25:00Z",
+ "status": "PRE-REGISTERED (AMENDED: documentation wording only), NOT EXECUTED - supersedes v5 before any execution; v1-v5 were never run",
+ "inputs": {
+  "matrix": "data/processed/day4_binary_sample_gene_matrix.npz",
+  "split": "data/processed/day5_patient_level_split_metadata.csv",
+  "feature_order_sha256": "f43a8d305c8c1ab913c8d4cb40f8ce87d165c5f7b9312d68b35cf3f47a9b4211",
+  "feature_names_sha256": "8698120a2bcb45030dd97f72247dd320f77932abee9b062cba4586b47877c765",
+  "canonical_adapter": {
+   "file": "reports/step_6O_XAI_v2/lime_preflight_20261118T185740Z/canonical_adapter_source.py",
+   "file_sha256": "f5eeba500de05cf47341375570c2e1384f136d684dce0e8dfc1d7f6f547faaf4",
+   "file_bytes": 3475,
+   "file_lines": 69,
+   "body_sha256": "f18a8b1d9d84f44432cae3f9160e3bf4e7a18e59e1764197395b82700e383a5d",
+   "body_definition": "SHA-256 of the file with its first 3 lines (2 comment lines + 1 blank line) removed = the exact text inspect.getsource joined in notebook 13 cell 4 (recorded in preflight_report.json as sha256_of_source)",
+   "verification": "read file bytes; assert sha256(bytes)==file_sha256; assert sha256(bytes after first 3 lines)==body_sha256; exec the verified bytes (not a re-typed copy) in a namespace supplying np, sp, lr, et, xgb, FEATURE_NAMES, XGB_USED, COLLAPSED_XGB_DOCUMENTED; abort on any mismatch",
+   "required_globals": [
+    "np",
+    "sp",
+    "lr",
+    "et",
+    "xgb",
+    "FEATURE_NAMES",
+    "XGB_USED",
+    "COLLAPSED_XGB_DOCUMENTED"
+   ],
+   "XGB_USED_count": 1967,
+   "COLLAPSED_XGB_DOCUMENTED_source": "line 2 of the adapter file (comment) - parsed and asserted equal to preflight_report.json value"
+  },
+  "environment": {
+   "python": "3.13.x",
+   "scikit-learn": "1.6.1",
+   "xgboost": "3.4.1",
+   "scipy": "1.16.3",
+   "numpy": "2.4.6",
+   "pandas": "2.2.3",
+   "joblib": "1.6.0",
+   "lime": "0.2.0.1"
+  },
+  "data_scope": "training split only (3,555 rows); validation/test rows never loaded"
+ },
+ "target": {
+  "explained_class": "c* = argmax of canonical ensemble probability for the unperturbed sample x",
+  "model_output": "f(x') = P_canonical(c* | x')",
+  "true_class": "recorded, not used for fitting"
+ },
+ "sampling": {
+  "interpretable_features": "s in {0,1}^m over M = sorted indices of x's mutated genes (m = |M|); s_i=0 removes mutation i; absent genes never changed",
+  "r_max": 0.5,
+  "k_max": "floor(r_max * m)  (integer division m // 2); guarantees m - k >= ceil(m/2) >= m/2 retained for every row",
+  "N_rule": "N = min(max(2000, 20*m), 20000)  (total rows incl. row 0)",
+  "standard_mode": "m >= 10: row 0 = all-ones; rows 1..m = each single removal in gene-index order; remaining N-1-m rows: r ~ U(0, r_max) (rng.uniform(0, 0.5)), k = min(k_max, max(1, floor(r*m + 0.5))) (round half up, not numpy banker's rounding), remove k distinct mutations via rng.choice(m, k, replace=False)",
+  "exhaustive_mode": "1 <= m <= 9: enumerate every mask with 0..floor(m/2) removals; order: k ascending, then itertools.combinations order; all-ones row first; no random sampling",
+  "duplicates": "duplicate masks are kept (they are draws from the sampling distribution)",
+  "perturbed_input": "x' = x with removed genes set to 0, built directly as CSR, passed to canonical adapter",
+  "exhaustive_mask_count": "sum_{k=0}^{floor(m/2)} C(m,k)",
+  "half_N_construction": "identical to standard mode with N_half rows (row 0 + m single removals + random rows)",
+  "heldout_construction": "N_h = 1000 rows, random part only (k >= 1 from the same r/k rule); no row 0, no single-removal block"
+ },
+ "distance_kernel": {
+  "distance": "d(s) = (m - sum(s)) / m  (fraction of the sample's mutations removed; normalised Hamming)",
+  "kernel": "pi(s) = exp(-d^2 / sigma^2)  (no square root)",
+  "sigma_primary": 0.25,
+  "sigma_sensitivity_D8": [
+   0.125,
+   0.5
+  ]
+ },
+ "surrogate": {
+  "implementation": "lime.lime_base.LimeBase.explain_instance_with_data with custom kernel_fn; feature_selection='none'; num_features=m",
+  "regressor": "sklearn.linear_model.Ridge(alpha=1.0, fit_intercept=True), sample_weight = pi",
+  "reported": "coefficients for all m genes; top-k by |coefficient|, k = min(10, floor(m/2)); local prediction g(all-ones); weighted R^2",
+  "top_k_ranking": "sort genes by |coefficient| descending, ties broken by gene index ascending"
+ },
+ "seeds": {
+  "base": 20261201,
+  "rule": "seed(rep, i) = 20261201 + 1000*rep + i, i = pilot index 0..29 in the order listed, rep in {0,1,2}",
+  "primary_rep": 0,
+  "stability_reps": [
+   0,
+   1,
+   2
+  ],
+  "half_N_rep": "rep 0 with N_half = max(1000, floor(N/2)) using seed 20261201 + 5000 + i",
+  "heldout": "seed 20261201 + 9000 + i; N_h = 1000 independent rows from the same sampling distribution (standard mode only)",
+  "rng": "numpy.random.default_rng(seed), created fresh for each (sample, run)",
+  "collision_check": "seed ranges: reps 20261201..20263229, half 20266201..20266229, heldout 20270201..20270229 - disjoint; D3 subsample 20268201..20268229, D3 CV 20268500"
+ },
+ "thresholds": {
+  "D2_locality": {
+   "all_rows_subset_of_M": true,
+   "rows_with_added_genes": 0,
+   "min_retained_fraction_any_row": 0.5,
+   "median_retained_fraction_per_sample_min": 0.7,
+   "note": "guaranteed by construction with k_max = floor(m/2); D2 now checks the implementation"
+  },
+  "D6_stability": {
+   "k": "min(10, floor(m/2))",
+   "median_over_samples_of_mean_pairwise_topk_jaccard_3_seeds_min": 0.6,
+   "fraction_samples_with_mean_jaccard_ge_0.5_min": 0.8,
+   "median_topk_sign_agreement_min": 0.9,
+   "median_topk_jaccard_N_vs_halfN_min": 0.6,
+   "applies_to": "standard-mode samples (m >= 10)",
+   "jaccard_definition": "J(a,b)=|T_a ∩ T_b|/|T_a ∪ T_b| for top-k gene sets; per sample: mean over the 3 unordered pairs (0,1),(0,2),(1,2)",
+   "sign_definition": "sign_t(beta)= +1 if beta > 1e-12, -1 if beta < -1e-12, else 0. For pair (a,b): I = T_a ∩ T_b; A(a,b) = |{g in I : sign_t(beta_a,g) == sign_t(beta_b,g)}| / |I|; a 0 vs nonzero sign counts as disagreement, 0 vs 0 as agreement; if I is empty, A(a,b) = 0 (conservative). Per-sample sign agreement = mean of A over the 3 pairs. Statistic = median over the 27 standard-mode samples; PASS if >= 0.90",
+   "halfN_definition": "per sample J(T_rep0_fullN, T_halfN); statistic = median over 27 samples"
+  },
+  "D7_fidelity": {
+   "heldout_weighted_R2_median_min": 0.5,
+   "fraction_samples_heldout_R2_ge_0.3_min": 0.8,
+   "median_inSample_minus_heldout_R2_max": 0.1,
+   "local_agreement_abs_g1_minus_fx_le": 0.05,
+   "fraction_samples_local_agreement_min": 0.8,
+   "flat_output_rule": "weighted variance of f over held-out rows < 1e-4 => sample FLAT (not explainable); if >20% of standard-mode samples are FLAT => D7 FAIL",
+   "exhaustive_mode": "leave-one-mask-out weighted R^2 reported; not part of the D7 decision",
+   "denominators": "held-out R2 median and >=0.30 fraction: non-FLAT standard-mode samples; local agreement and FLAT fraction: all 27 standard-mode samples"
+  }
+ },
+ "decision_rule": "PROCEED to the 216 explainable samples (10 <= m <= 1000) of the 250-sample set only if D2, D6 and D7 all PASS on the 27 standard-mode pilot samples. Otherwise LIME is OMITTED from the thesis/paper. No parameter change, re-run, seed change or sample substitution after results are seen; a failed pilot is final for protocol v6.",
+ "special_cases": {
+  "m_eq_0": "not explainable by removal; excluded and listed (250-set: TCGA-P5-A5F6-01A)",
+  "m_1_to_9": "exhaustive mode; reported separately; excluded from D6/D7 decisions and from the full-run explainable set; flagged low information (22 samples in 250-set)",
+  "m_gt_1000": "excluded and listed (11 samples in 250-set); not explained by S2 in v1",
+  "m_1_to_9_ids": [
+   {
+    "sample_id": "TCGA-50-5055-01A",
+    "m": 9,
+    "masks": 256
+   },
+   {
+    "sample_id": "TCGA-A2-A3XW-01A",
+    "m": 3,
+    "masks": 4
+   },
+   {
+    "sample_id": "TCGA-DJ-A1QM-01A",
+    "m": 5,
+    "masks": 16
+   },
+   {
+    "sample_id": "TCGA-DJ-A2PY-01A",
+    "m": 5,
+    "masks": 16
+   },
+   {
+    "sample_id": "TCGA-DJ-A3VJ-01A",
+    "m": 7,
+    "masks": 64
+   },
+   {
+    "sample_id": "TCGA-EL-A3GX-01A",
+    "m": 6,
+    "masks": 42
+   },
+   {
+    "sample_id": "TCGA-EL-A3GY-01A",
+    "m": 9,
+    "masks": 256
+   },
+   {
+    "sample_id": "TCGA-EL-A3N2-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-EL-A3ZQ-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-EL-A4JX-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-EL-A4KD-01A",
+    "m": 9,
+    "masks": 256
+   },
+   {
+    "sample_id": "TCGA-EM-A2CS-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-ET-A2N0-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-ET-A39T-01A",
+    "m": 5,
+    "masks": 16
+   },
+   {
+    "sample_id": "TCGA-EW-A1PG-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-FK-A3SB-01A",
+    "m": 4,
+    "masks": 11
+   },
+   {
+    "sample_id": "TCGA-FY-A3NP-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-IM-A3ED-01A",
+    "m": 4,
+    "masks": 11
+   },
+   {
+    "sample_id": "TCGA-J8-A3O2-01A",
+    "m": 9,
+    "masks": 256
+   },
+   {
+    "sample_id": "TCGA-KS-A4I7-01A",
+    "m": 6,
+    "masks": 42
+   },
+   {
+    "sample_id": "TCGA-M7-A71Y-01A",
+    "m": 8,
+    "masks": 163
+   },
+   {
+    "sample_id": "TCGA-MK-A4N9-01A",
+    "m": 3,
+    "masks": 4
+   }
+  ],
+  "m_gt_1000_ids": [
+   {
+    "sample_id": "TCGA-EY-A549-01A",
+    "m": 1085
+   },
+   {
+    "sample_id": "TCGA-78-7155-01A",
+    "m": 1130
+   },
+   {
+    "sample_id": "TCGA-FP-A4BE-01A",
+    "m": 1238
+   },
+   {
+    "sample_id": "TCGA-55-8506-01A",
+    "m": 1312
+   },
+   {
+    "sample_id": "TCGA-E6-A1M0-01A",
+    "m": 1414
+   },
+   {
+    "sample_id": "TCGA-D1-A16X-01A",
+    "m": 1967
+   },
+   {
+    "sample_id": "TCGA-CG-5721-01A",
+    "m": 3090
+   },
+   {
+    "sample_id": "TCGA-B5-A1MX-01A",
+    "m": 4071
+   },
+   {
+    "sample_id": "TCGA-XK-AAIW-01A",
+    "m": 4433
+   },
+   {
+    "sample_id": "TCGA-AX-A0J0-01A",
+    "m": 4759
+   },
+   {
+    "sample_id": "TCGA-AP-A1DV-01A",
+    "m": 6791
+   }
+  ]
+ },
+ "burden_separation": {
+  "burden_only_surrogate": "g_B(s) = a + b*(number removed), same weights",
+  "dominance_flag": "heldout R2_B >= 0.8 * heldout R2_full => sample 'burden-dominated': no individual-gene claims for that sample",
+  "coefficient_decomposition": "beta_j = beta_bar + (beta_j - beta_bar); report deviation from mean coefficient alongside raw coefficient",
+  "occlusion_check": "single-removal effect Delta_j vs mean Delta (D9)"
+ },
+ "reporting_only": [
+  "D1",
+  "D3",
+  "D4",
+  "D5",
+  "D8",
+  "D9",
+  "D10"
+ ],
+ "pilot_samples": [
+  {
+   "pilot_index": 0,
+   "training_row": 838,
+   "sample_id": "TCGA-A8-A07R-01A",
+   "true_class": "TCGA-BRCA",
+   "m": 173,
+   "mode": "standard",
+   "N": 3460,
+   "N_half": 1730,
+   "N_heldout": 1000,
+   "k_max": 86
+  },
+  {
+   "pilot_index": 1,
+   "training_row": 1315,
+   "sample_id": "TCGA-BH-A18F-01A",
+   "true_class": "TCGA-BRCA",
+   "m": 36,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 18
+  },
+  {
+   "pilot_index": 2,
+   "training_row": 1352,
+   "sample_id": "TCGA-BH-AB28-01A",
+   "true_class": "TCGA-BRCA",
+   "m": 22,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 11
+  },
+  {
+   "pilot_index": 3,
+   "training_row": 1623,
+   "sample_id": "TCGA-CN-4725-01A",
+   "true_class": "TCGA-HNSC",
+   "m": 44,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 22
+  },
+  {
+   "pilot_index": 4,
+   "training_row": 1775,
+   "sample_id": "TCGA-CV-6962-01A",
+   "true_class": "TCGA-HNSC",
+   "m": 129,
+   "mode": "standard",
+   "N": 2580,
+   "N_half": 1290,
+   "N_heldout": 1000,
+   "k_max": 64
+  },
+  {
+   "pilot_index": 5,
+   "training_row": 2655,
+   "sample_id": "TCGA-F7-A50J-01A",
+   "true_class": "TCGA-HNSC",
+   "m": 125,
+   "mode": "standard",
+   "N": 2500,
+   "N_half": 1250,
+   "N_heldout": 1000,
+   "k_max": 62
+  },
+  {
+   "pilot_index": 6,
+   "training_row": 1737,
+   "sample_id": "TCGA-CS-5394-01A",
+   "true_class": "TCGA-LGG",
+   "m": 22,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 11
+  },
+  {
+   "pilot_index": 7,
+   "training_row": 2913,
+   "sample_id": "TCGA-HT-7902-01A",
+   "true_class": "TCGA-LGG",
+   "m": 20,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 10
+  },
+  {
+   "pilot_index": 8,
+   "training_row": 3247,
+   "sample_id": "TCGA-QH-A870-01A",
+   "true_class": "TCGA-LGG",
+   "m": 14,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 7
+  },
+  {
+   "pilot_index": 9,
+   "training_row": 192,
+   "sample_id": "TCGA-44-2665-01A",
+   "true_class": "TCGA-LUAD",
+   "m": 43,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 21
+  },
+  {
+   "pilot_index": 10,
+   "training_row": 239,
+   "sample_id": "TCGA-49-6767-01A",
+   "true_class": "TCGA-LUAD",
+   "m": 354,
+   "mode": "standard",
+   "N": 7080,
+   "N_half": 3540,
+   "N_heldout": 1000,
+   "k_max": 177
+  },
+  {
+   "pilot_index": 11,
+   "training_row": 246,
+   "sample_id": "TCGA-49-AARO-01A",
+   "true_class": "TCGA-LUAD",
+   "m": 454,
+   "mode": "standard",
+   "N": 9080,
+   "N_half": 4540,
+   "N_heldout": 1000,
+   "k_max": 227
+  },
+  {
+   "pilot_index": 12,
+   "training_row": 183,
+   "sample_id": "TCGA-43-A474-01A",
+   "true_class": "TCGA-LUSC",
+   "m": 286,
+   "mode": "standard",
+   "N": 5720,
+   "N_half": 2860,
+   "N_heldout": 1000,
+   "k_max": 143
+  },
+  {
+   "pilot_index": 13,
+   "training_row": 449,
+   "sample_id": "TCGA-66-2756-01A",
+   "true_class": "TCGA-LUSC",
+   "m": 430,
+   "mode": "standard",
+   "N": 8600,
+   "N_half": 4300,
+   "N_heldout": 1000,
+   "k_max": 215
+  },
+  {
+   "pilot_index": 14,
+   "training_row": 486,
+   "sample_id": "TCGA-6A-AB49-01A",
+   "true_class": "TCGA-LUSC",
+   "m": 334,
+   "mode": "standard",
+   "N": 6680,
+   "N_half": 3340,
+   "N_heldout": 1000,
+   "k_max": 167
+  },
+  {
+   "pilot_index": 15,
+   "training_row": 1606,
+   "sample_id": "TCGA-CH-5748-01A",
+   "true_class": "TCGA-PRAD",
+   "m": 20,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 10
+  },
+  {
+   "pilot_index": 16,
+   "training_row": 2372,
+   "sample_id": "TCGA-EJ-5512-01A",
+   "true_class": "TCGA-PRAD",
+   "m": 11,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 5
+  },
+  {
+   "pilot_index": 17,
+   "training_row": 2379,
+   "sample_id": "TCGA-EJ-5527-01A",
+   "true_class": "TCGA-PRAD",
+   "m": 19,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 9
+  },
+  {
+   "pilot_index": 18,
+   "training_row": 1991,
+   "sample_id": "TCGA-D9-A4Z2-01A",
+   "true_class": "TCGA-SKCM",
+   "m": 19,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 9
+  },
+  {
+   "pilot_index": 19,
+   "training_row": 1992,
+   "sample_id": "TCGA-D9-A4Z3-01A",
+   "true_class": "TCGA-SKCM",
+   "m": 586,
+   "mode": "standard",
+   "N": 11720,
+   "N_half": 5860,
+   "N_heldout": 1000,
+   "k_max": 293
+  },
+  {
+   "pilot_index": 20,
+   "training_row": 2355,
+   "sample_id": "TCGA-EB-A97M-01A",
+   "true_class": "TCGA-SKCM",
+   "m": 222,
+   "mode": "standard",
+   "N": 4440,
+   "N_half": 2220,
+   "N_heldout": 1000,
+   "k_max": 111
+  },
+  {
+   "pilot_index": 21,
+   "training_row": 1423,
+   "sample_id": "TCGA-BR-6852-01A",
+   "true_class": "TCGA-STAD",
+   "m": 875,
+   "mode": "standard",
+   "N": 17500,
+   "N_half": 8750,
+   "N_heldout": 1000,
+   "k_max": 437
+  },
+  {
+   "pilot_index": 22,
+   "training_row": 1444,
+   "sample_id": "TCGA-BR-8360-01A",
+   "true_class": "TCGA-STAD",
+   "m": 740,
+   "mode": "standard",
+   "N": 14800,
+   "N_half": 7400,
+   "N_heldout": 1000,
+   "k_max": 370
+  },
+  {
+   "pilot_index": 23,
+   "training_row": 1456,
+   "sample_id": "TCGA-BR-8486-01A",
+   "true_class": "TCGA-STAD",
+   "m": 48,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 24
+  },
+  {
+   "pilot_index": 24,
+   "training_row": 2073,
+   "sample_id": "TCGA-DJ-A2PY-01A",
+   "true_class": "TCGA-THCA",
+   "m": 5,
+   "mode": "exhaustive",
+   "exhaustive_masks": 16,
+   "k_max": 2
+  },
+  {
+   "pilot_index": 25,
+   "training_row": 2107,
+   "sample_id": "TCGA-DJ-A3VJ-01A",
+   "true_class": "TCGA-THCA",
+   "m": 7,
+   "mode": "exhaustive",
+   "exhaustive_masks": 64,
+   "k_max": 3
+  },
+  {
+   "pilot_index": 26,
+   "training_row": 2471,
+   "sample_id": "TCGA-EL-A4JX-01A",
+   "true_class": "TCGA-THCA",
+   "m": 8,
+   "mode": "exhaustive",
+   "exhaustive_masks": 163,
+   "k_max": 4
+  },
+  {
+   "pilot_index": 27,
+   "training_row": 1094,
+   "sample_id": "TCGA-AX-A3G3-01A",
+   "true_class": "TCGA-UCEC",
+   "m": 107,
+   "mode": "standard",
+   "N": 2140,
+   "N_half": 1070,
+   "N_heldout": 1000,
+   "k_max": 53
+  },
+  {
+   "pilot_index": 28,
+   "training_row": 1108,
+   "sample_id": "TCGA-B5-A0K3-01A",
+   "true_class": "TCGA-UCEC",
+   "m": 46,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 23
+  },
+  {
+   "pilot_index": 29,
+   "training_row": 1236,
+   "sample_id": "TCGA-BG-A0MC-01A",
+   "true_class": "TCGA-UCEC",
+   "m": 48,
+   "mode": "standard",
+   "N": 2000,
+   "N_half": 1000,
+   "N_heldout": 1000,
+   "k_max": 24
+  }
+ ],
+ "supersedes": {
+  "protocol_id": "LIME-S2-PILOT-v5",
+  "v5_protocol_sha256": "a5c419f10392102ea97ef5b5b64ca664aa1ee33ef40dc1e2cd19c97c193e9f5e",
+  "v5_config_sha256": "805c03f619c551e8d4026360237c77b4df1139a3cadb825f75ab0956e23c85ce",
+  "v5_lock_sha256": "971c8a20052ac2bed59af296859fe2cdc47108ff326926ac03dbafd80e04f8d3",
+  "v5_executed": false,
+  "v4": {
+   "protocol_id": "LIME-S2-PILOT-v4",
+   "v4_protocol_sha256": "87b0d453c113a9534c167f0943f892b598ed990deec7867655af4c1cf43ec729",
+   "v4_config_sha256": "776139839c363ddba5648d28c8ef9b8955e34df23c8705c687adc53cd9647d75",
+   "v4_lock_sha256": "fafac112062b6012f53397dab83610a1e4221a21b76a55a4c1177018d273640a",
+   "v4_executed": false,
+   "v3": {
+    "protocol_id": "LIME-S2-PILOT-v3",
+    "v3_protocol_sha256": "737ef7f3e1c0da678918937fbe2c87e9bdae2c1986c6db95aeb76e90b79468c9",
+    "v3_config_sha256": "b055b55c1c6f0bfd5849a566656e778f88fd822b3c692b62e9f4dc5dd46bbf74",
+    "v3_lock_sha256": "e7ebdab91baa61c7e033059d2c1260e4926222623101360ce1b90253e1bd2ed1",
+    "v3_executed": false,
+    "v2": {
+     "protocol_id": "LIME-S2-PILOT-v2",
+     "v2_protocol_sha256": "8fc3eb8aec98e2453f592610d3182fd044b72cf29d1737375d08ca72cbbc300f",
+     "v2_config_sha256": "f0619b0e0fb0488dde887a4c057888b314e2923d81e26a482d7b7e320a6e086e",
+     "v2_lock_sha256": "357a72b0989c5af4f760479da77d7ab888b27f689d455746c8ea8c39195d4f83",
+     "v2_executed": false,
+     "v1": {
+      "protocol_id": "LIME-S2-PILOT-v1",
+      "v1_protocol_sha256": "485dae1bb04b60b5fb9b8ffc37262426d4bf0bd2d8ba6c9383455d5050522a5a",
+      "v1_config_sha256": "6bdf24a18b8cedc2826c4bcbefed7395b7a9df0ab7c5c4c5cf8a5bb6ebca46e6",
+      "v1_lock_sha256": "f4690c72a66f8fe4a41dada2bcdb67689f179438f6a1450fdd6de39b5b6c9edb",
+      "v1_executed": false,
+      "reason": "reviewer-identified specification errors corrected before any execution; not motivated by results (none exist)"
+     },
+     "reason": "D3 did not specify group-aware CV; row-wise CV would leak perturbations of one tumour across folds. Specification gap found in review before execution; not motivated by results (none exist)."
+    },
+    "reason": "D3 interpretation wording overstated what a logistic-regression AUC shows (equivalence / biological implausibility). Wording-only correction before execution; no parameter, threshold, sample, seed or decision rule changed."
+   },
+   "reason": "Protocol text only: (1) section 7 m>1000 rationale overstated what D3 can show; (2) section 6 D3 specification heading still said v3. No parameter, threshold, seed, sample, D2/D6/D7 definition or decision rule changed."
+  },
+  "reason": "Wording only: (1) D3 interpretation made an expected-AUC claim about hypermutated subsets that D3 does not evaluate; (2) section 10 implied implausibility was a basis for exclusion; (3) D6 Jaccard explanation assumed k=10. No parameter, threshold, seed, sample, D2/D6/D7 definition, D3 calculation or decision rule changed."
+ },
+ "sample_counts_250": {
+  "source": "reports/step_6O_XAI/lime_250_training_samples (training_row_index, read-only) x training matrix row nnz",
+  "total": 250,
+  "m_eq_0": 1,
+  "m_1_to_9": 22,
+  "m_10_to_1000": 216,
+  "m_gt_1000": 11,
+  "check": "1 + 22 + 216 + 11 = 250"
+ },
+ "workload": {
+  "pilot_standard_samples": 27,
+  "pilot_exhaustive_samples": 3,
+  "rows_rep0": 124300,
+  "rows_reps_0_1_2": 372900,
+  "rows_halfN": 62150,
+  "rows_heldout": 27000,
+  "rows_exhaustive": 243,
+  "adapter_rows_total": 462293,
+  "note": "D8 refits reuse rep-0 rows (no new model calls); D3 classifier makes no adapter calls",
+  "full_run_if_PROCEED_rep0_rows": 721060
+ },
+ "v2_corrections": [
+  "C1 k_max ceil->floor",
+  "C2 low-mutation count 23->22 (216 confirmed)",
+  "C3 adapter hashes defined; file + body verification",
+  "C4 D6 sign/Jaccard formulas",
+  "C5 consistency fixes: exhaustive max masks, rounding rule, tie-break, held-out/half-N construction, denominators, workload, created_utc"
+ ],
+ "D3_spec": {
+  "role": "REPORTING ONLY - no effect on D2, D6, D7, any threshold, any sample, or the PROCEED/OMIT decision",
+  "perturbed_subset": "per standard-mode pilot tumour i: 200 rows drawn without replacement from its rep-0 random-part rows (rows m+1..N-1) with numpy.random.default_rng(20261201 + 7000 + i), sorted by row index; 27 x 200 = 5,400 perturbed rows. Exhaustive-mode tumours: all masks except the all-ones row (15 + 63 + 162 = 240), reported separately, not pooled",
+  "real_rows": "all 3,555 training rows (label 0); validation/test never loaded",
+  "groups": {
+   "unit": "patient = case_submitter_id from day5_patient_level_split_metadata.csv",
+   "real_rows": "own patient ID (3,535 groups; the 20 patients with 2 training samples keep both samples in one group)",
+   "perturbed_rows": "inherit the patient ID of their source tumour, so the source tumour, any other training sample of the same patient, and all its perturbations are one group",
+   "pilot": "30 pilot tumours = 30 distinct patients; 1 pilot patient has a second training sample, which joins that group"
+  },
+  "cv": {
+   "splitter": "sklearn.model_selection.StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=20268500)",
+   "stratify_on": "label (perturbed=1, real=0)",
+   "asserts": [
+    "no group appears in more than one test fold",
+    "every perturbed row and its source patient real rows share a test fold",
+    "each test fold contains >=1 perturbed group and >=1 real group; otherwise abort D3 (reported as NOT COMPUTED; decision unaffected)"
+   ]
+  },
+  "classifier": "sklearn.linear_model.LogisticRegression(penalty=\"l2\", C=1.0, solver=\"liblinear\", class_weight=\"balanced\", max_iter=1000), on binary CSR features (18,506 genes), refit on training folds only; unrelated to the frozen ensemble; no adapter calls",
+  "outputs": [
+   "pooled out-of-fold ROC AUC (primary D3 summary)",
+   "per-fold AUC",
+   "per-tumour AUC: out-of-fold scores of that tumour 200 rows vs out-of-fold scores of real rows in the same test fold, excluding rows of that tumour patient",
+   "per-class summaries (mean of per-tumour AUC by true class)"
+  ],
+  "nearest_neighbour_part_i": "Jaccard distance from each of the same perturbed rows to its nearest real training row EXCLUDING all rows of the source patient; baseline: for each real training row, nearest other real row excluding rows of the same patient",
+  "interpretation": "AUC near 0.5 = the specified logistic-regression classifier, under this group-aware CV, did not effectively distinguish perturbed from real training rows (not evidence of equivalence or realism). High AUC = distinguishable by this classifier; not definitive evidence of biological implausibility or that perturbations are biologically unrealistic. Caveat only; D3 is a limited classifier-based diagnostic and cannot establish biological plausibility or implausibility",
+  "seeds": "subsample 20268201..20268229; CV 20268500; disjoint from all other seed ranges"
+ },
+ "v3_amendment": [
+  "A1 D3 group-aware CV (StratifiedGroupKFold by patient); perturbations inherit source patient; nearest-neighbour part excludes source patient; subsample and classifier fixed. All other content identical to v2."
+ ],
+ "v4_amendment": [
+  "A2 D3 interpretation wording only (protocol §6 D3 row; config D3_spec.interpretation and D3_spec.role). All other content identical to v3."
+ ],
+ "v5_amendment": [
+  "A3 protocol section 7 m>1000 exclusion rationale reworded (no D3 claim); protocol section 6 D3 heading label v3->v4 (as requested). Config: version metadata only. All other content identical to v4."
+ ],
+ "v6_amendment": [
+  "A4 wording only: protocol section 6 D3 row and config D3_spec.interpretation (expected-AUC claim removed); protocol section 10 m>1000 rationale; protocol section 5 D6 Jaccard reasoning (general k). All other content identical to v5."
+ ]
+}
