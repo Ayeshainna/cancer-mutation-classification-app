@@ -293,7 +293,7 @@ def test_app_end_to_end_prediction_and_xai():
     assert metrics["Predicted Cancer Class"] == "TCGA-LGG"
     assert not [e.value for e in at.error]
     tabs = [t.label for t in at.tabs]
-    assert tabs == ["Global SHAP importance", "Local SHAP", "LIME local explanations"]
+    assert tabs == ["Global SHAP importance", "Local SHAP", "Research LIME: training samples (not your input)"]
     text = " ".join(str(m.value) for m in at.markdown)
     assert "p4fb_20261120T195743Z" in text and "lime216B_20261121T192523Z" in text
 

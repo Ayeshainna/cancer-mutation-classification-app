@@ -1018,7 +1018,7 @@ if _xai_ready:
     _tab_global, _tab_local_shap, _tab_lime = st.tabs([
         "Global SHAP importance",
         "Local SHAP",
-        "LIME local explanations",
+        "Research LIME: training samples (not your input)",
     ])
 
     # --------------------------------------------------------
@@ -1231,7 +1231,7 @@ if _xai_ready:
 
             st.markdown(
                 f"""
-                **LIME local explanations** (run `{final_xai.LIME_RUN_ID}`,
+                **Research LIME on training samples. This is NOT an explanation of your input.** (run `{final_xai.LIME_RUN_ID}`,
                 protocol LIME-S2-PILOT-v6, Option B).
 
                 - **Local**, not global: each explanation describes one training
@@ -1295,7 +1295,12 @@ if _xai_ready:
                 "classifier reliance, not mutation function or driver status."
             )
 
-            st.subheader("Single-sample LIME explanation")
+            st.subheader("Research training sample (not your input)")
+            st.warning(
+                "The sample below is a training sample from the research run. "
+                "Its class, probability and genes belong to that sample, not "
+                "to the prediction you received above."
+            )
             _class_samples = _metrics[
                 _metrics["used_in_final_analysis"]
                 & (_metrics["true_class"] == _lime_class)
@@ -1311,9 +1316,9 @@ if _xai_ready:
             )
 
             _meta_cols = st.columns(4)
-            _meta_cols[0].metric("True / predicted class", _sample_meta["true_class"])
+            _meta_cols[0].metric("Training sample class", _sample_meta["true_class"])
             _meta_cols[1].metric(
-                "Ensemble probability (predicted class)",
+                "Training sample probability",
                 f"{float(_sample_meta['f_x']) * 100:.2f}%",
             )
             _meta_cols[2].metric("Mutated genes (m)", int(_sample_meta["m"]))
