@@ -490,6 +490,25 @@ if result is not None:
             "\n".join(result["unknown_genes"])
         )
 
+        # Suggest exact feature names that differ only in letter case.
+        # The input itself is not changed; the user must correct it.
+        _upper_lookup = {
+            gene.upper(): gene for gene in preprocessing.FEATURE_NAMES
+        }
+        _suggestions = {
+            gene: _upper_lookup[gene.upper()]
+            for gene in result["unknown_genes"]
+            if gene.upper() in _upper_lookup
+        }
+        if _suggestions:
+            st.info(
+                "Possible case corrections (gene symbols are case-sensitive): "
+                + ", ".join(
+                    f"{given} -> {known}"
+                    for given, known in _suggestions.items()
+                )
+            )
+
     # --------------------------------------------------------
     # All-zero vector validation
     # --------------------------------------------------------
@@ -535,7 +554,7 @@ if result is not None:
 
     st.dataframe(
         preview_df,
-        use_container_width=True,
+        width="stretch",
         hide_index=True
     )
 
@@ -797,7 +816,7 @@ if result is not None:
 
         st.dataframe(
             display_table,
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -838,8 +857,516 @@ if result is not None:
         )
 
 
+
+
 # ============================================================
-# 5. CURRENT APPLICATION STATUS
+# 5. EXPLAINABLE AI: FINAL VERIFIED RESEARCH OUTPUTS
+# ------------------------------------------------------------
+# This section only DISPLAYS pre-computed, checksum-verified
+# outputs from the final research runs:
+#   SHAP run p4fb_20261120T195743Z (global importance)
+#   LIME run lime216B_20261121T192523Z (local explanations)
+# No SHAP or LIME value is computed for user input here.
+# ============================================================
+
+import final_xai_artifacts as final_xai
+
+# Remove results left by the earlier in-app explainers, if a browser
+# session still holds them, so they can never be displayed again.
+for _legacy_key in [
+    "cell42_xai_fingerprint",
+    "cell42_xai_resources",
+    "cell42_lime_background",
+    "cell42_shap_result",
+    "cell42_approx_shap_result",
+    "cell42_lime_result",
+]:
+    st.session_state.pop(_legacy_key, None)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_global_shap(manifest_sha):
+    # manifest_sha is part of the cache key: a changed artifact set
+    # gives a new key, so cached tables cannot go stale.
+    final_xai.verify_manifest()
+    return final_xai.load_global_shap()
+
+
+@st.cache_data(show_spinner=False)
+def _cached_lime(manifest_sha):
+    final_xai.verify_manifest()
+    return final_xai.load_lime()
+
+
+@st.cache_data(show_spinner=False)
+def _cached_gene_annotations():
+    annotation_path = (
+        PROJECT_ROOT / "artifacts" / "gene_annotations"
+        / "gene_annotation_database.csv"
+    )
+    annotations = pd.read_csv(annotation_path).fillna("")
+    return (
+        annotations.set_index("gene_symbol")
+        [["official_gene_name", "simple_description"]]
+        .to_dict(orient="index")
+    )
+
+
+def _add_gene_names(table, gene_column):
+    try:
+        annotations = _cached_gene_annotations()
+    except Exception:
+        return table
+    table = table.copy()
+    position = table.columns.get_loc(gene_column) + 1
+    table.insert(
+        position,
+        "Official Gene Name",
+        [
+            annotations.get(str(g), {}).get("official_gene_name", "")
+            or "Official name unavailable"
+            for g in table[gene_column]
+        ],
+    )
+    return table
+
+
+def _dot_plot(table, gene_column, value_column, axis_title, signed):
+    import altair as alt
+
+    plot_data = table[[gene_column, value_column]].rename(
+        columns={gene_column: "Gene", value_column: "Value"}
+    )
+    plot_data["Order"] = plot_data["Value"].abs()
+
+    if signed:
+        color = alt.condition(
+            alt.datum.Value >= 0,
+            alt.value("#16803C"),
+            alt.value("#D64545"),
+        )
+    else:
+        color = alt.value("#2F5D8A")
+
+    chart = alt.Chart(plot_data).mark_circle(size=140, opacity=0.9).encode(
+        x=alt.X("Value:Q", title=axis_title, axis=alt.Axis(format=".4f")),
+        y=alt.Y(
+            "Gene:N",
+            title=None,
+            sort=alt.SortField(field="Order", order="descending"),
+        ),
+        color=color,
+        tooltip=[
+            alt.Tooltip("Gene:N"),
+            alt.Tooltip("Value:Q", format=".6f", title=axis_title),
+        ],
+    ).properties(height=max(300, 24 * len(plot_data)))
+
+    if signed:
+        zero = alt.Chart(pd.DataFrame({"zero": [0]})).mark_rule(
+            color="#777777", strokeDash=[5, 4]
+        ).encode(x="zero:Q")
+        chart = zero + chart
+
+    st.altair_chart(chart, width="stretch")
+
+
+st.divider()
+
+st.header("5. Explainable AI: Final Research Results")
+
+st.info(
+    """
+    **What this section shows.** Pre-computed explanations from the final
+    research analysis of the frozen HYBRID-1 ensemble. They describe how the
+    model behaved on **training samples** from the study.
+
+    **What it does not show.** It does not explain the prediction for the genes
+    you entered above. The application does not compute SHAP or LIME for new
+    input, because no validated explanation exists for arbitrary inputs.
+
+    **SHAP and LIME used different samples.** SHAP explained 100 training
+    samples; LIME explained 216 other training samples (sample overlap: 0).
+    They are not paired explanations of the same samples.
+
+    **Model behaviour, not biology.** A high SHAP or LIME value shows that the
+    model relied on a gene. It does not prove that the gene is a cancer driver
+    or that it causes the cancer type.
+    """
+)
+
+try:
+    _manifest = final_xai.verify_manifest()
+    _manifest_sha = final_xai.sha256_of(final_xai.MANIFEST_PATH)
+    final_xai.assert_no_legacy_xai()
+    _xai_ready = True
+except Exception as _manifest_error:
+    _xai_ready = False
+    st.error(
+        "The final SHAP/LIME artifacts could not be verified, so no "
+        "explanations are shown. Prediction is not affected. "
+        f"Reason: {_manifest_error}"
+    )
+
+if _xai_ready:
+
+    st.caption(
+        f"Artifact set: SHAP run {final_xai.SHAP_RUN_ID} | LIME run "
+        f"{final_xai.LIME_RUN_ID} | manifest SHA-256 {_manifest_sha[:12]}…"
+    )
+
+    _tab_global, _tab_local_shap, _tab_lime = st.tabs([
+        "Global SHAP importance",
+        "Local SHAP",
+        "LIME local explanations",
+    ])
+
+    # --------------------------------------------------------
+    # Global SHAP
+    # --------------------------------------------------------
+
+    with _tab_global:
+
+        try:
+            _shap_per_config, _shap_summary = _cached_global_shap(_manifest_sha)
+        except Exception as _shap_error:
+            _shap_summary = None
+            st.error(
+                "Global SHAP results failed verification and are not shown. "
+                f"Reason: {_shap_error}"
+            )
+
+        if _shap_summary is not None:
+
+            st.markdown(
+                f"""
+                **Global SHAP importance** (run `{final_xai.SHAP_RUN_ID}`).
+
+                - Ensemble SHAP for HYBRID-1 is the equal average of the member
+                  models' SHAP values (logistic regression, Extra Trees, XGBoost).
+                - 100 training samples were explained, ten per cancer class.
+                - Three class-balanced background sets were used (FB_BG-1_s1,
+                  FB_BG-1_s2, FB_BG-1_s3). Results are shown per background and
+                  as their mean.
+                - Importance is the mean absolute SHAP value over all explained
+                  samples and all ten class outputs. It has no sign: it shows
+                  how strongly the model used a gene, not in which direction.
+                """
+            )
+
+            st.caption(
+                "Provenance: conditionally verified. The file's contents match "
+                "the producing notebook's saved output and the thesis values, and "
+                "it derives from the checksum-verified SHAP run; however, no "
+                "checksum was recorded when it was created. The SHA-256 checked "
+                "by this app was generated afterwards for integrity tracking."
+            )
+
+            _view = st.radio(
+                "Background",
+                ["Mean of three balanced backgrounds"]
+                + final_xai.BALANCED_SHAP_CONFIGS,
+                horizontal=True,
+                key="final_shap_background",
+            )
+
+            _top_n = st.slider(
+                "Number of genes", 10, 50, 20, step=5, key="final_shap_top_n"
+            )
+
+            if _view == "Mean of three balanced backgrounds":
+                _shap_view = _shap_summary.head(_top_n)[[
+                    "rank_3bg_mean", "gene_symbol", "mean_abs_shap_3bg",
+                    "rank_FB_BG-1_s1", "rank_FB_BG-1_s2", "rank_FB_BG-1_s3",
+                    "explained_samples_with_mutation",
+                ]].rename(columns={
+                    "rank_3bg_mean": "Rank",
+                    "gene_symbol": "Gene",
+                    "mean_abs_shap_3bg": "Mean |SHAP| (3 backgrounds)",
+                    "rank_FB_BG-1_s1": "Rank s1",
+                    "rank_FB_BG-1_s2": "Rank s2",
+                    "rank_FB_BG-1_s3": "Rank s3",
+                    "explained_samples_with_mutation":
+                        "Explained samples with this mutation (of 100)",
+                })
+                _value_col = "Mean |SHAP| (3 backgrounds)"
+            else:
+                _shap_view = (
+                    _shap_per_config[_shap_per_config["config"] == _view]
+                    .sort_values("rank")
+                    .head(_top_n)
+                    .assign(
+                        mutated_samples=lambda d: d["nonzero_mutated_records"] // 10
+                    )
+                    [["rank", "gene_symbol", "mean_abs_shap", "mutated_samples"]]
+                    .rename(columns={
+                        "rank": "Rank",
+                        "gene_symbol": "Gene",
+                        "mean_abs_shap": f"Mean |SHAP| ({_view})",
+                        "mutated_samples":
+                            "Explained samples with this mutation (of 100)",
+                    })
+                )
+                _value_col = f"Mean |SHAP| ({_view})"
+
+            for _rank_col in ["Rank s1", "Rank s2", "Rank s3"]:
+                if _rank_col in _shap_view.columns:
+                    _shap_view[_rank_col] = _shap_view[_rank_col].astype("Int64")
+
+            _dot_plot(_shap_view, "Gene", _value_col, "Mean |SHAP|", signed=False)
+
+            st.dataframe(
+                _add_gene_names(_shap_view, "Gene"),
+                width="stretch",
+                hide_index=True,
+            )
+
+            st.warning(
+                """
+                **How to read this.** IDH1, TP53 and BRAF ranked first to third
+                under every balanced background, followed by PIK3CA; below these,
+                ranks change between backgrounds. Only 10 of the 100 explained
+                samples carried an IDH1 mutation: most of IDH1's attribution comes
+                from samples without the mutation, where its absence helps the
+                model rule classes in or out. High importance therefore reflects
+                model behaviour, not biological causality or driver status.
+                Logistic regression and XGBoost SHAP values are Monte-Carlo
+                estimates (R = 50 orderings) whose convergence was not
+                established.
+                """
+            )
+
+            # Where do the user's validated genes sit in the global ranking?
+            _user_result = st.session_state.get("preprocessing_result")
+            if (
+                _user_result is not None
+                and _user_result.get("known_gene_count", 0) > 0
+            ):
+                _user_vector = np.asarray(_user_result["feature_vector"])
+                _user_genes = [
+                    preprocessing.FEATURE_NAMES[i]
+                    for i in np.flatnonzero(_user_vector)
+                ]
+                _lookup = _shap_summary.set_index("gene_symbol")
+                _rows = []
+                for _gene in _user_genes:
+                    if _gene in _lookup.index:
+                        _rows.append({
+                            "Gene": _gene,
+                            "Global rank (3-background mean)":
+                                int(_lookup.loc[_gene, "rank_3bg_mean"]),
+                            "Mean |SHAP| (3 backgrounds)":
+                                float(_lookup.loc[_gene, "mean_abs_shap_3bg"]),
+                        })
+                    else:
+                        _rows.append({
+                            "Gene": _gene,
+                            "Global rank (3-background mean)": None,
+                            "Mean |SHAP| (3 backgrounds)": 0.0,
+                        })
+                with st.expander(
+                    f"Where your {len(_user_genes)} input gene(s) rank in global SHAP",
+                    expanded=False,
+                ):
+                    st.caption(
+                        "This is a lookup in the global research ranking. It is "
+                        "not an explanation of your prediction. A gene without a "
+                        "rank received exactly zero attribution in the research run."
+                    )
+                    st.dataframe(
+                        pd.DataFrame(_rows).sort_values(
+                            "Mean |SHAP| (3 backgrounds)", ascending=False
+                        ),
+                        width="stretch",
+                        hide_index=True,
+                    )
+
+            st.download_button(
+                "Download global SHAP ranking (3 balanced backgrounds)",
+                data=_shap_summary.to_csv(index=False),
+                file_name=f"global_shap_{final_xai.SHAP_RUN_ID}.csv",
+                mime="text/csv",
+                key="download_final_global_shap",
+            )
+
+    # --------------------------------------------------------
+    # Local SHAP: not available
+    # --------------------------------------------------------
+
+    with _tab_local_shap:
+
+        st.warning(
+            """
+            **Local (per-sample) SHAP explanations are not shown.**
+
+            The approved per-sample SHAP values for the 100 explained training
+            samples are stored in files of 41 MB to 192 MB that could not be
+            transferred and verified for this version of the application.
+            They have not been regenerated, and no substitute is shown.
+
+            The earlier "Full SHAP" and "Approximate SHAP" buttons computed new,
+            unvalidated explanations for arbitrary input with a different method
+            and background than the research. They have been removed.
+            """
+        )
+
+    # --------------------------------------------------------
+    # LIME
+    # --------------------------------------------------------
+
+    with _tab_lime:
+
+        try:
+            _lime = _cached_lime(_manifest_sha)
+        except Exception as _lime_error:
+            _lime = None
+            st.error(
+                "LIME results failed verification and are not shown. "
+                f"Reason: {_lime_error}"
+            )
+
+        if _lime is not None:
+
+            _metrics = _lime["metrics"]
+
+            st.markdown(
+                f"""
+                **LIME local explanations** (run `{final_xai.LIME_RUN_ID}`,
+                protocol LIME-S2-PILOT-v6, Option B).
+
+                - **Local**, not global: each explanation describes one training
+                  sample only.
+                - Perturbation removes some of the sample's own mutations (never
+                  adds new ones). A weighted ridge surrogate is fitted to the
+                  ensemble's probability for its predicted class.
+                - A **positive** coefficient means that, in the local surrogate,
+                  keeping that mutation raises the predicted-class probability; a
+                  **negative** coefficient means it lowers it.
+                - Sample accounting: **{final_xai.LIME_EXPLAINED}** explained,
+                  **{final_xai.LIME_ELIGIBLE}** eligible after quality checks,
+                  **{final_xai.LIME_USED}** eligible and correctly classified.
+                  Only these {final_xai.LIME_USED} are available below.
+                """
+            )
+
+            _counts = pd.DataFrame({
+                "Explained": _metrics.groupby("true_class").size(),
+                "Eligible": _metrics.groupby("true_class")[
+                    "strong_gene_level_evidence_eligible"].sum(),
+                "Used (eligible and correct)": _metrics.groupby("true_class")[
+                    "used_in_final_analysis"].sum(),
+            }).astype(int)
+            _counts.index.name = "Cancer class"
+            with st.expander("Sample accounting by cancer class"):
+                st.dataframe(_counts, width="stretch")
+
+            _lime_classes = [
+                c for c in _lime["class_names"]
+                if c in set(_metrics.loc[_metrics["used_in_final_analysis"], "true_class"])
+            ]
+            _lime_class = st.selectbox(
+                "Cancer class", _lime_classes, key="final_lime_class"
+            )
+
+            st.subheader(f"Class-level LIME summary: {_lime_class}")
+            _class_summary = final_xai.lime_class_gene_summary(_lime, _lime_class)
+            if _class_summary.empty:
+                st.info(
+                    "No gene in this class met the audited reporting rule "
+                    "(in the top-k of at least two samples)."
+                )
+            else:
+                st.dataframe(_class_summary, width="stretch", hide_index=True)
+            if _lime_class == "TCGA-SKCM":
+                st.warning("SKCM has only 4 samples: no gene ranking is supported.")
+            elif _lime_class == "TCGA-THCA":
+                st.warning("THCA (8 samples): BRAF is the only sufficiently supported signal.")
+            elif _lime_class == "TCGA-PRAD":
+                st.warning("PRAD: SPOP is the only recurring signal.")
+            elif _lime_class in ("TCGA-LGG", "TCGA-UCEC"):
+                st.warning(
+                    "Lower seed stability for this class; only the dominant genes "
+                    "should be emphasised."
+                )
+            st.caption(
+                "Evidence tiers come from the audited LIME results table: "
+                "SUPPORTED = in the top-k of at least 4 samples with a consistent "
+                "sign; DESCRIPTIVE_LOW_N = 2 or 3 samples. Coefficients describe "
+                "classifier reliance, not mutation function or driver status."
+            )
+
+            st.subheader("Single-sample LIME explanation")
+            _class_samples = _metrics[
+                _metrics["used_in_final_analysis"]
+                & (_metrics["true_class"] == _lime_class)
+            ].sort_values("sample_id")
+            _sample_id = st.selectbox(
+                f"Training sample ({len(_class_samples)} in {_lime_class})",
+                _class_samples["sample_id"].tolist(),
+                key="final_lime_sample",
+            )
+
+            _sample_meta, _sample_rows = final_xai.lime_sample_explanation(
+                _lime, _sample_id
+            )
+
+            _meta_cols = st.columns(4)
+            _meta_cols[0].metric("True / predicted class", _sample_meta["true_class"])
+            _meta_cols[1].metric(
+                "Ensemble probability (predicted class)",
+                f"{float(_sample_meta['f_x']) * 100:.2f}%",
+            )
+            _meta_cols[2].metric("Mutated genes (m)", int(_sample_meta["m"]))
+            _meta_cols[3].metric(
+                "Surrogate held-out R²", f"{float(_sample_meta['D7_heldout_R2']):.3f}"
+            )
+            st.caption(
+                f"Top-k for this sample: k = {int(_sample_meta['k'])}. "
+                f"Mean top-k Jaccard across three seeds: "
+                f"{float(_sample_meta['D6_mean_jaccard']):.3f}."
+            )
+
+            _lime_top_n = st.slider(
+                "Genes to show", 5, max(5, min(30, len(_sample_rows))),
+                min(15, max(5, len(_sample_rows))), key="final_lime_top_n",
+            ) if len(_sample_rows) > 5 else len(_sample_rows)
+
+            _lime_view = _sample_rows.head(_lime_top_n)[[
+                "rank_abs", "gene", "coef_primary", "in_topk",
+            ]].rename(columns={
+                "rank_abs": "Rank by |coefficient|",
+                "gene": "Gene",
+                "coef_primary": "LIME coefficient",
+                "in_topk": "In top-k",
+            })
+
+            _dot_plot(_lime_view, "Gene", "LIME coefficient",
+                      "LIME coefficient (local)", signed=True)
+            st.dataframe(
+                _add_gene_names(_lime_view, "Gene"),
+                width="stretch",
+                hide_index=True,
+            )
+            st.caption(
+                "Green: keeping the mutation raises the predicted-class "
+                "probability in the local surrogate. Red: it lowers it. Only "
+                "the sample's own mutated genes have coefficients; genes that are "
+                "not mutated in this sample were not perturbed."
+            )
+            st.download_button(
+                "Download this sample's LIME coefficients",
+                data=_sample_rows[[
+                    "sample_id", "gene", "gene_index", "coef_primary",
+                    "rank_abs", "in_topk",
+                ]].to_csv(index=False),
+                file_name=f"lime_{final_xai.LIME_RUN_ID}_{_sample_id}.csv",
+                mime="text/csv",
+                key="download_final_lime_sample",
+            )
+
+
+# ============================================================
+# 6. CURRENT APPLICATION STATUS
 # ============================================================
 
 st.divider()
@@ -852,613 +1379,18 @@ st.success(
     - Manual gene input: Available
     - Input validation: Available
     - Binary feature generation: Available
-    - Feature vector preview: Available
-    - Feature vector download: Available
-    - Frozen ensemble prediction: Integrated
-    - Ten-class probability display: Integrated
-    - Prediction probability download: Integrated
-    - Input-specific SHAP explanation: Integrated
-    - Input-specific LIME explanation: Integrated
+    - Feature vector preview and download: Available
+    - Frozen ensemble prediction (HYBRID-1): Available
+    - Ten-class probability display and download: Available
+    - Global SHAP importance (final run p4fb_20261120T195743Z): Pre-computed research output
+    - LIME local explanations (final run lime216B_20261121T192523Z, 195 samples): Pre-computed research output
+    - Local SHAP: Not available in this version
+    - SHAP/LIME for user input: Not provided (no validated explanation exists)
     """
 )
 
-st.info("SHAP explanation: Integrated. LIME explanation: Integrated.")
-
-st.caption(
-    "Research prototype. Not intended for clinical diagnosis."
-)
-
-
-
-
-# ============================================================
-# CELL42_SHARED_INPUT_XAI
-# SHAP and LIME use the existing validated application input.
-# ============================================================
-
-import numpy as _np
-import hashlib as _hashlib
-
-from xai_runtime import (
-    load_xai_base_resources,
-    load_lime_training_background,
-    generate_shap_explanation,
-    generate_approximate_shap_explanation,
-    generate_lime_explanation
-)
-
-st.markdown("---")
-st.header("Input-Specific Explainable AI")
-
-st.caption(
-    "SHAP and LIME use the same validated mutation input "
-    "selected above. No second gene-list entry is required."
-)
-
-_current_result = st.session_state.get("preprocessing_result")
-
-if _current_result is not None:
-
-    _xai_vector = _np.asarray(
-        _current_result["feature_vector"],
-        dtype=_np.uint8
-    ).reshape(1, -1)
-
-    _xai_fingerprint = _hashlib.sha256(
-        _xai_vector.tobytes()
-    ).hexdigest()
-
-    if st.session_state.get("cell42_xai_fingerprint") != _xai_fingerprint:
-
-        st.session_state["cell42_xai_fingerprint"] = (
-            _xai_fingerprint
-        )
-
-        st.session_state.pop("cell42_shap_result", None)
-        st.session_state.pop("cell42_approx_shap_result", None)
-        st.session_state.pop("cell42_lime_result", None)
-
-    st.success(
-        "XAI input ready: using the validated "
-        + str(st.session_state.get("input_source", "mutation input"))
-    )
-
-    st.caption(
-        "Feature count: "
-        + str(_xai_vector.shape[1])
-        + " | Active mutation genes: "
-        + str(int(_xai_vector.sum()))
-    )
-
-    st.warning(
-        "SHAP may require substantial computation. "
-        "LIME uses the complete 3,555-row dense training background "
-        "(approximately 263 MB) and 5,000 perturbations. "
-        "Run each explanation only when needed."
-    )
-
-    _xai_col1, _xai_col2, _xai_col3 = st.columns(3)
-
-    with _xai_col1:
-        _run_approx_shap = st.button(
-            "Generate Approximate SHAP",
-            key="cell42_run_approx_shap"
-        )
-
-    with _xai_col2:
-        _run_shap = st.button(
-            "Generate Full SHAP (slow)",
-            key="cell42_run_shap"
-        )
-
-    with _xai_col3:
-        _run_lime = st.button(
-            "Generate LIME Explanation",
-            key="cell42_run_lime"
-        )
-
-    if _run_approx_shap:
-        try:
-            with st.spinner(
-                "Generating approximate SHAP explanation "
-                "using 1,000 sampling evaluations..."
-            ):
-                if "cell42_xai_resources" not in st.session_state:
-                    st.session_state["cell42_xai_resources"] = (
-                        load_xai_base_resources()
-                    )
-
-                _approx_shap_output = (
-                    generate_approximate_shap_explanation(
-                        _xai_vector,
-                        st.session_state["cell42_xai_resources"],
-                        nsamples=1000,
-                        random_state=42
-                    )
-                )
-
-                st.session_state["cell42_approx_shap_result"] = (
-                    _approx_shap_output
-                )
-
-            st.success(
-                "Approximate SHAP explanation generated."
-            )
-
-        except Exception as _error:
-            st.error(
-                "Approximate SHAP generation failed: "
-                + str(_error)
-            )
-
-    if _run_shap:
-        try:
-            with st.spinner(
-                "Generating full-feature SHAP explanation..."
-            ):
-                if "cell42_xai_resources" not in st.session_state:
-                    st.session_state["cell42_xai_resources"] = (
-                        load_xai_base_resources()
-                    )
-
-                _shap_output = generate_shap_explanation(
-                    _xai_vector,
-                    st.session_state["cell42_xai_resources"],
-                    max_evals=37013
-                )
-
-                st.session_state["cell42_shap_result"] = (
-                    _shap_output
-                )
-
-            st.success("SHAP explanation generated.")
-
-        except Exception as _error:
-            st.error("SHAP generation failed: " + str(_error))
-
-    if _run_lime:
-        try:
-            with st.spinner(
-                "Loading full LIME background and generating "
-                "5,000 perturbations..."
-            ):
-                if "cell42_xai_resources" not in st.session_state:
-                    st.session_state["cell42_xai_resources"] = (
-                        load_xai_base_resources()
-                    )
-
-                if "cell42_lime_background" not in st.session_state:
-                    st.session_state["cell42_lime_background"] = (
-                        load_lime_training_background()
-                    )
-
-                _lime_output = generate_lime_explanation(
-                    _xai_vector,
-                    st.session_state["cell42_xai_resources"],
-                    st.session_state["cell42_lime_background"],
-                    num_samples=5000,
-                    num_features=20
-                )
-
-                st.session_state["cell42_lime_result"] = (
-                    _lime_output
-                )
-
-            st.success("LIME explanation generated.")
-
-        except Exception as _error:
-            st.error("LIME generation failed: " + str(_error))
-
-
-    def _get_gene_annotation_map():
-        import pandas as pd
-        from pathlib import Path
-
-        cached_map = st.session_state.get(
-            "cell49_gene_annotation_map"
-        )
-
-        if cached_map is not None:
-            return cached_map
-
-        annotation_path = (
-            Path(__file__).resolve().parent.parent
-            / "artifacts"
-            / "gene_annotations"
-            / "gene_annotation_database.csv"
-        )
-
-        annotation_df = pd.read_csv(annotation_path).fillna("")
-
-        annotation_map = (
-            annotation_df
-            .set_index("gene_symbol")
-            [["official_gene_name", "simple_description"]]
-            .to_dict(orient="index")
-        )
-
-        st.session_state["cell49_gene_annotation_map"] = annotation_map
-        return annotation_map
-
-
-    def _find_xai_gene_column(dataframe, annotation_map):
-        normalized = {
-            str(column).strip().lower().replace(" ", "_"): column
-            for column in dataframe.columns
-        }
-
-        for candidate in [
-            "gene", "gene_symbol", "hugo_symbol",
-            "feature", "feature_name"
-        ]:
-            if candidate in normalized:
-                return normalized[candidate]
-
-        best_column = None
-        best_matches = 0
-
-        known_symbols = set(annotation_map.keys())
-
-        for column in dataframe.columns:
-            values = dataframe[column].astype(str).str.strip()
-            matches = int(values.isin(known_symbols).sum())
-
-            if matches > best_matches:
-                best_matches = matches
-                best_column = column
-
-        if best_matches == 0:
-            raise ValueError(
-                "Could not identify the gene-symbol column in the explanation table."
-            )
-
-        return best_column
-
-
-    def _enrich_xai_table(explanation_table):
-        table = explanation_table.copy()
-        annotation_map = _get_gene_annotation_map()
-
-        gene_column = _find_xai_gene_column(
-            table,
-            annotation_map
-        )
-
-        symbols = table[gene_column].astype(str).str.strip()
-
-        official_names = []
-        descriptions = []
-
-        for symbol in symbols:
-            annotation = annotation_map.get(symbol, {})
-
-            official_names.append(
-                annotation.get("official_gene_name", "")
-                or "Official name unavailable"
-            )
-
-            descriptions.append(
-                annotation.get("simple_description", "")
-                or "Description unavailable"
-            )
-
-        if "Official Gene Name" in table.columns:
-            table = table.drop(columns=["Official Gene Name"])
-
-        if "Simple Description" in table.columns:
-            table = table.drop(columns=["Simple Description"])
-
-        gene_position = table.columns.get_loc(gene_column)
-
-        table.insert(
-            gene_position + 1,
-            "Official Gene Name",
-            official_names
-        )
-
-        table.insert(
-            gene_position + 2,
-            "Simple Description",
-            descriptions
-        )
-
-        return table
-
-
-    def _render_xai_dot_plot(explanation_table, method_name):
-        try:
-            import altair as alt
-            import pandas as pd
-
-            plot_source = _enrich_xai_table(explanation_table)
-
-            normalized_columns = {
-                str(column).strip().lower().replace(" ", "_"): column
-                for column in plot_source.columns
-            }
-
-            gene_column = _find_xai_gene_column(
-                plot_source,
-                _get_gene_annotation_map()
-            )
-
-            contribution_column = None
-
-            for column_name, original_name in normalized_columns.items():
-                if (
-                    any(term in column_name for term in [
-                        "contribution", "shap_value",
-                        "lime_weight", "weight"
-                    ])
-                    and "absolute" not in column_name
-                    and "abs_" not in column_name
-                ):
-                    contribution_column = original_name
-                    break
-
-            if contribution_column is None:
-                numeric_columns = [
-                    column for column in plot_source.columns
-                    if pd.api.types.is_numeric_dtype(plot_source[column])
-                    and not any(
-                        term in str(column).lower()
-                        for term in ["rank", "absolute", "abs_"]
-                    )
-                ]
-
-                if not numeric_columns:
-                    raise ValueError(
-                        "No contribution column was identified."
-                    )
-
-                contribution_column = numeric_columns[0]
-
-            plot_data = pd.DataFrame({
-                "Gene Symbol": plot_source[gene_column].astype(str),
-                "Official Gene Name": plot_source["Official Gene Name"].astype(str),
-                "Simple Description": plot_source["Simple Description"].astype(str),
-                "Contribution": pd.to_numeric(
-                    plot_source[contribution_column],
-                    errors="coerce"
-                )
-            }).dropna(subset=["Contribution"])
-
-            if plot_data.empty:
-                raise ValueError(
-                    "No valid contribution values were found."
-                )
-
-            plot_data["AbsContribution"] = (
-                plot_data["Contribution"].abs()
-            )
-
-            chart = alt.Chart(plot_data).mark_circle(
-                size=145,
-                opacity=0.9
-            ).encode(
-                x=alt.X(
-                    "Contribution:Q",
-                    title=f"{method_name} contribution",
-                    axis=alt.Axis(
-                        grid=True,
-                        format=".3f"
-                    )
-                ),
-                y=alt.Y(
-                    "Gene Symbol:N",
-                    title=None,
-                    sort=alt.SortField(
-                        field="AbsContribution",
-                        order="descending"
-                    )
-                ),
-                color=alt.condition(
-                    alt.datum.Contribution >= 0,
-                    alt.value("#16803C"),
-                    alt.value("#D64545")
-                ),
-                tooltip=[
-                    alt.Tooltip(
-                        "Gene Symbol:N",
-                        title="Gene Symbol"
-                    ),
-                    alt.Tooltip(
-                        "Official Gene Name:N",
-                        title="Official Full Name"
-                    ),
-                    alt.Tooltip(
-                        "Simple Description:N",
-                        title="Gene Description"
-                    ),
-                    alt.Tooltip(
-                        "Contribution:Q",
-                        title=f"{method_name} value",
-                        format=".6f"
-                    )
-                ]
-            ).properties(
-                height=max(380, len(plot_data) * 25)
-            )
-
-            zero_line = alt.Chart(
-                pd.DataFrame({"zero": [0]})
-            ).mark_rule(
-                color="#777777",
-                strokeDash=[5, 4],
-                strokeWidth=1.5
-            ).encode(
-                x="zero:Q"
-            )
-
-            st.altair_chart(
-                (zero_line + chart).interactive(),
-                use_container_width=True
-            )
-
-            st.caption(
-                "Green dots indicate positive contributions; "
-                "red dots indicate negative contributions. "
-                "Hover over a dot to view the gene symbol, official "
-                "gene name, description, and contribution."
-            )
-
-        except Exception as plot_error:
-            st.warning(
-                f"{method_name} dot plot could not be rendered: "
-                + str(plot_error)
-            )
-
-    if "cell42_approx_shap_result" in st.session_state:
-        _approx_shap_output = st.session_state[
-            "cell42_approx_shap_result"
-        ]
-
-        st.markdown(
-            "### Approximate SHAP — Top 20 gene contributions"
-        )
-        st.warning(
-            "Approximate explanation using SamplingExplainer "
-            "with 1,000 samples. This is a separate exploratory "
-            "approximation and is not the original full-feature "
-            "PermutationExplainer result. Feature independence "
-            "is assumed; contributions may vary due to sampling."
-        )
-        st.caption(
-            "Positive values support the predicted class; "
-            "negative values oppose it."
-        )
-
-        st.write(
-            "Predicted class:",
-            st.session_state["cell42_xai_resources"]["class_names"][
-                _approx_shap_output["predicted_class_index"]
-            ]
-        )
-        st.write(
-            "Predicted probability:",
-            round(_approx_shap_output["predicted_probability"], 6)
-        )
-        st.write(
-            "Approximate SHAP base value:",
-            round(_approx_shap_output["base_value"], 6)
-        )
-        st.write(
-            "Sampling evaluations:",
-            _approx_shap_output["nsamples"]
-        )
-
-        st.markdown("#### Approximate SHAP Horizontal Dot Plot")
-        _render_xai_dot_plot(
-            _approx_shap_output["table"],
-            "Approximate SHAP"
-        )
-
-        _approx_shap_display_table = _enrich_xai_table(
-            _approx_shap_output["table"]
-        )
-        st.dataframe(
-            _approx_shap_display_table,
-            use_container_width=True
-        )
-        st.download_button(
-            "Download Approximate SHAP results",
-            data=_approx_shap_display_table.to_csv(index=False),
-            file_name="new_input_approximate_shap_explanation.csv",
-            mime="text/csv",
-            key="cell42_download_approx_shap"
-        )
-
-    if "cell42_shap_result" in st.session_state:
-        _shap_output = st.session_state["cell42_shap_result"]
-
-        st.markdown("### SHAP — Top 20 gene contributions")
-        st.caption(
-            "Positive values support the predicted class; "
-            "negative values oppose it."
-        )
-
-        st.write(
-            "Predicted class:",
-            st.session_state["cell42_xai_resources"]["class_names"][
-                _shap_output["predicted_class_index"]
-            ]
-        )
-
-        st.write(
-            "SHAP base value:",
-            round(_shap_output["base_value"], 6)
-        )
-
-        st.markdown("#### SHAP Horizontal Dot Plot")
-        _render_xai_dot_plot(
-            _shap_output["table"],
-            "SHAP"
-        )
-
-        _shap_display_table = _enrich_xai_table(
-            _shap_output["table"]
-        )
-
-        st.dataframe(
-            _shap_display_table,
-            use_container_width=True
-        )
-
-        st.download_button(
-            "Download SHAP results",
-            data=_shap_display_table.to_csv(index=False),
-            file_name="new_input_shap_explanation.csv",
-            mime="text/csv",
-            key="cell42_download_shap"
-        )
-
-    if "cell42_lime_result" in st.session_state:
-        _lime_output = st.session_state["cell42_lime_result"]
-
-        st.markdown("### LIME — Top 20 local gene contributions")
-
-        st.write(
-            "Predicted class:",
-            st.session_state["cell42_xai_resources"]["class_names"][
-                _lime_output["predicted_class_index"]
-            ]
-        )
-
-        st.write(
-            "LIME local prediction:",
-            round(_lime_output["local_prediction"], 6)
-        )
-
-        st.markdown("#### LIME Horizontal Dot Plot")
-        _render_xai_dot_plot(
-            _lime_output["table"],
-            "LIME"
-        )
-
-        _lime_display_table = _enrich_xai_table(
-            _lime_output["table"]
-        )
-
-        st.dataframe(
-            _lime_display_table,
-            use_container_width=True
-        )
-
-        st.download_button(
-            "Download LIME results",
-            data=_lime_display_table.to_csv(index=False),
-            file_name="new_input_lime_explanation.csv",
-            mime="text/csv",
-            key="cell42_download_lime"
-        )
-
-else:
-    st.info(
-        "Provide a valid mutation file or manual gene input "
-        "in Section 1 before generating explanations."
-    )
-
 st.caption(
     "Research use only. The model predicts among ten cancer classes "
-    "and does not contain a Healthy/Normal class."
+    "and does not contain a Healthy/Normal class. Not intended for "
+    "clinical diagnosis."
 )

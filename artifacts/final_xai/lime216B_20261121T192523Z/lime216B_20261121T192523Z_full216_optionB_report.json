@@ -1,0 +1,129 @@
+{
+ "run_id": "lime216B_20261121T192523Z",
+ "protocol": "LIME-S2-PILOT-v6",
+ "design": "Option B",
+ "status": "COMPLETE",
+ "config_sha256": "e34f8f22bbe8e0e79f7e433b07c49d0fa62f01f693cc0501dd0ddb556c62a9ab",
+ "core_sha256": "4e3394ef710a48a2e713fd1abb6d6402321fce40699224012690eca7cd3009c3",
+ "environment": {
+  "python": "3.13.18",
+  "numpy": "2.4.6",
+  "scipy": "1.16.3",
+  "pandas": "2.2.3",
+  "scikit-learn": "1.6.1",
+  "xgboost": "3.4.1",
+  "joblib": "1.6.0",
+  "lime": "0.2.0.1"
+ },
+ "decisions": {
+  "U1": "flag_and_report_descriptively",
+  "U2_seed_offset": 20000,
+  "U3": "D8_excluded",
+  "U4": "colab_timing_memory_check_required",
+  "U5": "re_explain_new_seeds_not_pooled",
+  "seed_count": 1080,
+  "seed_ranges": {
+   "rep0": [
+    20281201,
+    20281416
+   ],
+   "rep1": [
+    20282201,
+    20282416
+   ],
+   "rep2": [
+    20283201,
+    20283416
+   ],
+   "half": [
+    20286201,
+    20286416
+   ],
+   "heldout": [
+    20290201,
+    20290416
+   ]
+  }
+ },
+ "params": {
+  "r_max": 0.5,
+  "sigma": 0.25,
+  "regressor": "Ridge(alpha=1.0, fit_intercept=True)",
+  "top_k_cap": 10,
+  "sign_tol": 1e-12,
+  "seed_base": 20261201,
+  "rep_step": 1000,
+  "half_offset": 5000,
+  "heldout_offset": 9000,
+  "seed_offset": 20000,
+  "flat_var": 0.0001,
+  "flat_frac_max": 0.2,
+  "burden_ratio": 0.8,
+  "coef_flag_sd": 2.0,
+  "core_sha256": "4e3394ef710a48a2e713fd1abb6d6402321fce40699224012690eca7cd3009c3",
+  "D8": "excluded (U3)"
+ },
+ "n_samples": 216,
+ "adapter_rows_scored": 2739710,
+ "computed_this_session": 216,
+ "resumed_this_session": 0,
+ "failure_records": [],
+ "pilot_samples_in_set": 27,
+ "D6": {
+  "n": 216,
+  "median_mean_jaccard": 0.8787878787878789,
+  "fraction_mean_jaccard_ge_0_5": 0.9861111111111112,
+  "median_sign_agreement": 1.0,
+  "meets_v6_threshold": {
+   "median_jaccard": true,
+   "fraction_jaccard_ge_0_5": true,
+   "median_sign_agreement": true
+  }
+ },
+ "topk_consistency": {
+  "median_topk_in_all_3": 9.0,
+  "median_fraction_of_k_in_all_3": 0.9,
+  "note": "descriptive; v6 defines no threshold for top-k consistency"
+ },
+ "N_vs_halfN": {
+  "median_jaccard_full_vs_half": 1.0,
+  "meets_v6_threshold": true,
+  "min": 0.25
+ },
+ "D7": {
+  "n_flat": 3,
+  "flat_fraction": 0.013888888888888888,
+  "n_non_flat": 213,
+  "median_heldout_R2": 0.989309439851265,
+  "median_insample_R2": 0.9908476956889246,
+  "fraction_heldout_R2_ge_0_3": 1.0,
+  "median_gap": 0.000590975355953538,
+  "fraction_local_agreement_ok": 1.0,
+  "gap_denominator": "non-FLAT samples (as the pilot)",
+  "meets_v6_threshold": {
+   "median_heldout_R2": true,
+   "fraction_heldout_R2_ge_0_3": true,
+   "median_gap": true,
+   "local_agreement": true,
+   "flat_fraction": true
+  }
+ },
+ "burden_and_flags": {
+  "rule": "heldout R2_B >= 0.8 * heldout R2_full => sample 'burden-dominated': no individual-gene claims for that sample",
+  "n_burden_dominated": 2,
+  "n_evaluated_non_flat": 213,
+  "n_strong_gene_level_eligible": 208,
+  "flag_counts": {
+   "flag_D6_mean_jaccard_lt_0_5": 3,
+   "flag_D7_FLAT": 3,
+   "flag_D7_heldout_R2_lt_0_3": 0,
+   "flag_D7_local_agreement_gt": 0,
+   "flag_burden_dominated": 2
+  }
+ },
+ "interpretation": "U1: aggregate comparisons with v6 thresholds are descriptive; flagged samples are retained, reported and excluded from strong gene-level evidence. Three repetitions estimate seed sensitivity, not complete stability. Coefficients are local associations, not causal effects. D8 not included (U3). Pilot outputs not read or pooled (U5). Kept separate from SHAP.",
+ "protected_files_checked": 2341,
+ "protected_changed": [],
+ "protected_missing": [],
+ "finished_utc": "2026-11-21T20:44:11.969377+00:00"
+}

@@ -1,0 +1,98 @@
+{
+  "manifest_version": 1,
+  "created_utc": "2026-12-05",
+  "purpose": "Pinned, read-only copies of the final approved SHAP and LIME research outputs shown by the web app. The app verifies every SHA-256 below before displaying anything and refuses to show a section whose files do not match.",
+  "frozen_model": {
+    "directory": "models/day6_step6M_final_ensemble",
+    "ensemble": "HYBRID-1: equal-weight soft voting of logistic regression, Extra Trees and XGBoost",
+    "sha256": {
+      "class_order.json": "719898ea77579f1c67bc3efec307d50777324566176d3034a2d5a8fd35a9b0a1",
+      "feature_order.csv": "f43a8d305c8c1ab913c8d4cb40f8ce87d165c5f7b9312d68b35cf3f47a9b4211",
+      "logistic_regression_final.joblib": "78999bf8ca35b2b3246b7584809af18dfddc7a0caa9a0a79c784e1b02fc9e605",
+      "extra_trees_final.joblib": "26ed550fe25c00cbc5063dffefa5f3bbc961dde9a06f9beaa219550108a3da97",
+      "xgboost_final.joblib": "22234bff82a8a143e8d79202efc79df52412df5c9ac43e2869793c524e1df0f4"
+    },
+    "model_hash_evidence": [
+      "SHAP run p4fb_20261120T195743Z checkpoint_index.csv (SHA-256 65f63b1f..., listed in its SHA256_MANIFEST.json) records these three model SHA-256 values for all 1,200 VERIFIED checkpoints.",
+      "LIME run lime216B_20261121T192523Z I1 post-run integrity manifest (SHA-256 c5fa884f..., referenced by the PASS I1 result file d336acf8..., itself listed in the run's sha256 manifest) records the same five SHA-256 values for models/day6_step6M_final_ensemble."
+    ]
+  },
+  "shap": {
+    "run_id": "p4fb_20261120T195743Z",
+    "drive_source_folder": "Cancer_Mutation_Thesis/reports/final_scientific_analysis/hybrid_ensemble_shap_reconstructed",
+    "upstream_dataset": "Cancer_Mutation_Thesis/reports/final_scientific_analysis/shap_p4fb_20261120T195743Z (PUBLICATION_RECEIPT.json: PRODUCTION, PASS, 1200/1200 verified; SHA256_MANIFEST.json SHA-256 ce6b6581...)",
+    "method": "Reconstructed HYBRID-1 ensemble SHAP = equal average of member-model SHAP values (LR and XGB: cpe2 Monte-Carlo Shapley, R = 50; ET: shap.TreeExplainer, interventional, probability output). 100 training samples, 10 per class.",
+    "background_configs_used": [
+      "FB_BG-1_s1",
+      "FB_BG-1_s2",
+      "FB_BG-1_s3"
+    ],
+    "background_configs_excluded": {
+      "FB_BG-3": "Class-unbalanced background (no HNSC, LUSC or SKCM rows). Present in the source file but not part of the final three-balanced-background analysis; the app filters it out."
+    },
+    "files": {
+      "shap_p4fb_20261120T195743Z/Ensemble_global_importance.csv": {
+        "sha256": "afc5595112fbe51715304404f1c228bc5c180d548893a78bddeadd1a0be24bc6",
+        "size_bytes": 3817525,
+        "drive_file_id": "1GkqXLcRFrwb0OFYTbtsOmPpE5Qvk6Mey",
+        "sha256_origin": "NEWLY GENERATED checksum, not an original integrity record. Computed from the downloaded bytes on 2026-12-05 for future integrity tracking. The same value was also computed retrospectively during the project's 2026-12-01 evidence recovery (Evidence_Recovery SHA256_MANIFEST.txt). No checksum was recorded when the file was created on 2026-11-24.",
+        "provenance_classification": "CONDITIONALLY VERIFIED",
+        "provenance_evidence": [
+          "Producer: Hybrid_Ensemble_SHAP_Analysis.ipynb (Drive id 1ZMQmB8bkymnaQ8KTWYZF3Dpb6ruIFinQ), cell 75 (exec 59) builds Ensemble_SHAP_reconstructed.parquet as (LR phi + ET phi + XGB phi) / 3 from the receipt-verified shap_p4fb_20261120T195743Z parquets; saved output: 17,875,420 rows, 0 non-finite, max additivity error 2.85e-08 over 4,000 sample-class groups.",
+          "Cell 76 (exec 60) writes Ensemble_global_importance.csv as SUM(|phi|)/1000 per config and gene (100 samples x 10 classes) and refuses to overwrite an existing file. Saved output: 48,134 rows, 4 configs. The file has 48,134 data rows, the same columns and the same descending sort order.",
+          "All 30 rows printed in cell 76 for FB_BG-1_s1/s2/s3 (gene, mean_abs_shap to 6 decimals, nonzero_count, samples_with_nonzero_phi) match the file exactly (0 mismatches).",
+          "Cell 7 of the same notebook printed the three model SHA-256 values; they equal the repo model files and the SHAP/LIME run records.",
+          "Every gene_index maps to the same symbol in feature_order.csv (SHA-256 f43a8d30..., the research feature order).",
+          "Thesis/IEEE values reproduced: three-background means IDH1 0.01560, TP53 0.01544, BRAF 0.01204, PIK3CA 0.00667, PTEN 0.00593, TTN 0.00563; GATA3 ranks 9/7/45; NRAS 7/9/28; IDH1 mutated in 10 of 100 explained samples.",
+          "No alternative ensemble global-importance file exists in final_scientific_analysis; member-model files (LR/ET/XGB_global_importance) have different column schemas and cannot be confused with it."
+        ],
+        "provenance_limitations": [
+          "No SHA-256 was recorded when the file was created; the folder has no manifest.",
+          "The notebook did not hash the input parquet files at the time it read them (their hashes are recorded only in the upstream publication receipt).",
+          "Rows below each configuration's top 10 cannot be re-derived independently here: that needs Ensemble_SHAP_reconstructed.parquet (151.7 MB), which the Drive connector cannot download (10 MB limit).",
+          "That this saved notebook state is exactly the session that wrote the file cannot be proven from the notebook alone."
+        ]
+      }
+    },
+    "not_integrated": {
+      "local_per_sample_SHAP": "Per-sample attributions exist only in Ensemble_SHAP_reconstructed.parquet (151.7 MB) and the member files LR_CPE2_attributions.parquet (192.2 MB), XGB_CPE2_attributions.parquet (41.0 MB) and ET_TreeExplainer_attributions.parquet (83.3 MB). The Drive connector used for this update cannot download files over 10 MB, so local SHAP was not integrated.",
+      "class_wise_SHAP": "Ensemble_classwise_importance.csv (42.9 MB) exceeds the same 10 MB limit."
+    },
+    "excluded_values": "SHAP background-sensitivity values 0.642/0.503 and Stage 7 bootstrap numbers are not used anywhere in the app."
+  },
+  "lime": {
+    "run_id": "lime216B_20261121T192523Z",
+    "protocol": "LIME-S2-PILOT-v6, Option B (removal-only perturbation, weighted Ridge surrogate alpha = 1, kernel width 0.25, top-k cap 10, three seeds)",
+    "drive_source_folder": "Cancer_Mutation_Thesis/reports/step_6O_XAI_v2/lime_S2_full216_v6_optionB_production/lime216B_20261121T192523Z/final",
+    "run_manifest": "lime216B_20261121T192523Z_sha256_manifest.json (SHA-256 5d341ed5860637f8e8547283bd40815f02d07d341769e91f57ac381f04ec568b)",
+    "accounting": {
+      "explained": 216,
+      "eligible": 208,
+      "eligible_and_correct_used": 195
+    },
+    "files": {
+      "lime216B_20261121T192523Z/lime216B_20261121T192523Z_per_sample_metrics.csv": {
+        "sha256": "29ceb4fa9f6832500ec6342ee873b77463a572310557ba7b1ad1fe627b8ecbc0",
+        "verified_against": "run sha256 manifest entry final/lime216B_20261121T192523Z_per_sample_metrics.csv"
+      },
+      "lime216B_20261121T192523Z/lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv": {
+        "sha256": "702fe2f58378bb38b6eea228eca159063274858b50ab78d681d7ee34f1aa7fd3",
+        "verified_against": "run sha256 manifest entry final/lime216B_20261121T192523Z_surrogate_coefficients_all_genes.csv"
+      },
+      "lime216B_20261121T192523Z/lime216B_20261121T192523Z_full216_optionB_report.json": {
+        "sha256": "9c1eadd7bc8af3bdf6530e93be42fc83e902c12e360fc9bed9e2901890bdff69",
+        "verified_against": "run sha256 manifest entry final/lime216B_20261121T192523Z_full216_optionB_report.json"
+      },
+      "lime216B_20261121T192523Z/LIME_Corrected_Results_Tables_v1.csv": {
+        "sha256": "23f668f510b10dfdf5164ec5d2a4cd8265fc2360871a1492024a27808616a01a",
+        "verified_against": "reports/final_scientific_analysis/lime216B_20261121T192523Z/SHA256_MANIFEST.json (independently re-audited in LIME_Independent_Audit_v1.md)"
+      }
+    }
+  },
+  "sample_sets": "SHAP explained 100 training samples; LIME explained 216 other training samples. Sample overlap = 0 (checked against SHAP checkpoint_index.csv). They are not paired explanations of the same samples.",
+  "legacy_outputs_removed_from_app": [
+    "app/xai_runtime.py: on-the-fly shap.PermutationExplainer (single background row 110, max_evals 37013), shap.SamplingExplainer 'approximate SHAP' (1,000 samples) and lime.LimeTabularExplainer (dense 3,555-row background, 5,000 perturbations, kernel width 50) for arbitrary user input. None of these matches the approved research protocols.",
+    "artifacts/xai_background_20261116_192105/shap_background_row_110.npz",
+    "artifacts/xai_background_20261116_192105/lime_training_background.npz"
+  ]
+}
