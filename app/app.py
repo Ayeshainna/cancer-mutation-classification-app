@@ -5,6 +5,8 @@ import numpy as np
 
 from pathlib import Path
 from io import BytesIO
+import hashlib
+import re
 import importlib.util
 
 
@@ -286,6 +288,108 @@ def read_uploaded_mutation_file(uploaded_file):
 
 
 # ============================================================
+# HELPER: IDENTIFY SAMPLES IN AN UPLOADED FILE
+# The frozen model classifies ONE tumour sample. A file holding
+# several samples must never be merged into one profile.
+# ============================================================
+
+SAMPLE_ID_COLUMN = "sample_id"
+BARCODE_COLUMN = "Tumor_Sample_Barcode"
+
+# TCGA sample-level barcode: project-TSS-participant-sample type
+# and (optional) vial letter, e.g. TCGA-3C-AAAU-01A. Longer aliquot
+# barcodes (…-01A-11D-A41F-09) are cut back to this part.
+TCGA_SAMPLE_PATTERN = re.compile(
+    r"^(TCGA-[A-Z0-9]{2}-[A-Z0-9]{4}-\d{2}[A-Z]?)(?:-|$)"
+)
+
+
+def normalize_sample_barcode(value):
+
+    text = str(value).strip()
+    match = TCGA_SAMPLE_PATTERN.match(text.upper())
+
+    if match:
+        return match.group(1)
+
+    return text
+
+
+MISSING_ID_TEXT = {"", "nan", "none", "null", "na", "n/a", "<na>"}
+
+
+def _missing_id_mask(series):
+
+    return series.isna() | (
+        series.astype(str).str.strip().str.lower().isin(MISSING_ID_TEXT)
+    )
+
+
+def identify_samples(dataframe):
+    """Return (sample_ids, source_column).
+
+    sample_ids is a Series with one sample ID per mutation row, or
+    None when the file has no sample column. Raises ValueError when
+    any row has a missing or blank sample ID: such rows cannot be
+    assigned to a sample, so the file is rejected instead of the
+    blanks being read as a sample called "nan".
+    """
+
+    has_sample_id = SAMPLE_ID_COLUMN in dataframe.columns
+    has_barcode = BARCODE_COLUMN in dataframe.columns
+
+    if not has_sample_id and not has_barcode:
+        return None, None
+
+    column = SAMPLE_ID_COLUMN if has_sample_id else BARCODE_COLUMN
+    values = dataframe[column]
+    missing = _missing_id_mask(values)
+
+    if missing.any():
+        raise ValueError(
+            f"{int(missing.sum())} of {len(values)} mutation rows have a "
+            f"missing or blank '{column}'. Every row must name its sample; "
+            "fix or remove those rows and upload the file again."
+        )
+
+    if has_sample_id:
+        sample_ids = values.astype(str).str.strip()
+    else:
+        sample_ids = values.map(normalize_sample_barcode)
+
+    if has_sample_id and has_barcode:
+        barcodes = dataframe[BARCODE_COLUMN]
+        present = ~_missing_id_mask(barcodes)
+        normalized = barcodes[present].map(normalize_sample_barcode)
+        is_tcga = normalized.str.match(TCGA_SAMPLE_PATTERN)
+        conflict = (
+            normalized[is_tcga]
+            != sample_ids[present][is_tcga].str.upper()
+        )
+        if conflict.any():
+            raise ValueError(
+                f"{int(conflict.sum())} rows have a '{SAMPLE_ID_COLUMN}' "
+                f"that does not match their '{BARCODE_COLUMN}'. "
+                "The sample of those rows is ambiguous."
+            )
+
+    return sample_ids, column
+
+
+def file_fingerprint(uploaded_file):
+
+    file_bytes = uploaded_file.getvalue()
+
+    return (
+        uploaded_file.name
+        + "|"
+        + str(len(file_bytes))
+        + "|"
+        + hashlib.sha256(file_bytes).hexdigest()
+    )
+
+
+# ============================================================
 # 2A. FILE UPLOAD INTERFACE
 # ============================================================
 
@@ -312,26 +416,144 @@ if input_mode == "Upload Mutation File":
         )
     )
 
+    # A new, replaced or removed file clears every earlier
+    # validation, prediction and explanation result.
+
+    current_fingerprint = (
+        file_fingerprint(uploaded_file)
+        if uploaded_file is not None
+        else None
+    )
+
+    if (
+        st.session_state.get("uploaded_file_fingerprint")
+        != current_fingerprint
+    ):
+
+        reset_previous_result()
+
+        st.session_state.uploaded_file_fingerprint = (
+            current_fingerprint
+        )
+        st.session_state.uploaded_dataframe = None
+        st.session_state.uploaded_sample_ids = None
+        st.session_state.uploaded_sample_column = None
+        st.session_state.uploaded_read_error = None
+        st.session_state.selected_sample_id = None
+
+        if uploaded_file is not None:
+
+            try:
+                _dataframe = read_uploaded_mutation_file(
+                    uploaded_file
+                )
+                _sample_ids, _sample_column = identify_samples(
+                    _dataframe
+                )
+                st.session_state.uploaded_dataframe = _dataframe
+                st.session_state.uploaded_sample_ids = _sample_ids
+                st.session_state.uploaded_sample_column = (
+                    _sample_column
+                )
+            except Exception as error:
+                st.session_state.uploaded_read_error = str(error)
+
     if uploaded_file is not None:
 
         st.caption(
             f"Selected file: {uploaded_file.name}"
         )
 
+        file_dataframe = st.session_state.uploaded_dataframe
+        sample_ids = st.session_state.uploaded_sample_ids
+        key_suffix = st.session_state.uploaded_file_fingerprint[-16:]
+
+        selected_sample = None
+        ready_to_validate = False
+
+        if st.session_state.uploaded_read_error:
+
+            st.error(
+                "Input validation failed: "
+                + st.session_state.uploaded_read_error
+            )
+
+        elif sample_ids is None:
+
+            st.warning(
+                "This file has no sample identifier column "
+                f"('{SAMPLE_ID_COLUMN}' or '{BARCODE_COLUMN}'). "
+                f"All {len(file_dataframe)} mutation rows will be "
+                "treated as ONE tumour sample. If the file holds "
+                "mutations from more than one sample, the prediction "
+                "will be meaningless."
+            )
+
+            ready_to_validate = st.checkbox(
+                "I confirm that every mutation in this file comes "
+                "from a single tumour sample.",
+                value=False,
+                key="single_sample_confirm_" + key_suffix
+            )
+
+        else:
+
+            sample_counts = sample_ids.value_counts(sort=False)
+
+            if len(sample_counts) > 1:
+
+                st.warning(
+                    f"This file contains {len(sample_counts)} different "
+                    "samples. The model classifies one tumour sample at "
+                    "a time, so samples are never merged. Select the "
+                    "sample to classify."
+                )
+
+                selected_sample = st.selectbox(
+                    "Select sample to classify",
+                    list(sample_counts.index),
+                    format_func=lambda sample: (
+                        f"{sample}  "
+                        f"({int(sample_counts[sample])} mutation records)"
+                    ),
+                    key="sample_selector_" + key_suffix
+                )
+
+            else:
+
+                selected_sample = sample_counts.index[0]
+
+                st.caption(f"Sample ID: {selected_sample}")
+
+            ready_to_validate = True
+
+            if (
+                st.session_state.selected_sample_id
+                != selected_sample
+            ):
+                reset_previous_result()
+                st.session_state.selected_sample_id = (
+                    selected_sample
+                )
+
         if st.button(
             "Validate and Process Uploaded File",
-            type="primary"
+            type="primary",
+            disabled=not ready_to_validate
         ):
 
             reset_previous_result()
 
             try:
 
-                input_dataframe = (
-                    read_uploaded_mutation_file(
-                        uploaded_file
+                input_dataframe = file_dataframe
+
+                if selected_sample is not None:
+                    input_dataframe = (
+                        file_dataframe.loc[
+                            sample_ids == selected_sample
+                        ].reset_index(drop=True)
                     )
-                )
 
                 result = (
                     preprocessing.preprocess_mutation_dataframe(
@@ -356,7 +578,10 @@ if input_mode == "Upload Mutation File":
                 )
 
                 st.session_state.input_source = (
-                    uploaded_file.name
+                    f"{uploaded_file.name} | sample {selected_sample}"
+                    if selected_sample is not None
+                    else f"{uploaded_file.name} | whole file "
+                    "(confirmed single sample)"
                 )
 
             except Exception as error:

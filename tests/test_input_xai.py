@@ -421,6 +421,10 @@ def test_ensemble_wraps_cached_models_without_copies(models, ens):
 def _upload(at, name, content, mime):
     at.radio[0].set_value("Upload Mutation File").run()
     at.file_uploader[0].set_value((name, content, mime)).run()
+    # No sample column: the app asks the user to confirm one sample.
+    for box in at.checkbox:
+        if box.label.startswith("I confirm"):
+            box.check().run()
     [b for b in at.button if b.label.startswith("Validate")][0].click().run()
     [b for b in at.button if b.label == "Run Frozen Ensemble Prediction"][0].click().run()
     assert not at.exception, [e.value for e in at.exception]
